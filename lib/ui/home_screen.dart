@@ -195,6 +195,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         leading: Icon(d.band.contains('5') ? Icons.wifi : Icons.wifi_2_bar),
                         title: Text(d.name),
                         isThreeLine: d.hasTraffic,
+                        trailing: IconButton(
+                          icon: const Icon(Icons.block),
+                          tooltip: 'حظر',
+                          onPressed: () => _blockDevice(d),
+                        ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
@@ -398,6 +403,87 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Future<void> _blockDevice(RouterDevice d) async {
+    if (!ZteClient.blockingEnabled) {
+      await showDialog<void>(
+        context: context,
+        builder: (BuildContext ctx) => AlertDialog(
+          title: const Text('الحظر لسه مش مفعّل'),
+          content: Text(
+            'الحظر محتاج خطوة تأكيد واحدة على راوترك: نقرا قايمة الحظر من الراوتر الأول. '
+            'لو مش موجودة، منفعّلش كتابة عمياء.\n\nالجهاز: ${d.name}',
+          ),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+          ],
+        ),
+      );
+      return;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: Text('حظر ${d.name}'),
+        content: const Text('هتقطع النت عن الجهاز ده لحد ما تفك الحظر. تحب تكمل؟'),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('احظر')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      await _refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم إرسال الطلب. راجع قايمة المحظورين للتأكيد.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل: $e')));
+    }
+  }
+
+  Future<void> _showBlocked() async {
+    setState(() => _loading = true);
+    List<RouterDevice> blocked = const <RouterDevice>[];
+    String? error;
+    try {
+      blocked = await widget.client.blockedDevices();
+    } catch (e) {
+      error = e.toString();
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('المحظورين'),
+        content: SizedBox(
+          width: 320,
+          child: error != null
+              ? Text(error)
+              : blocked.isEmpty
+                  ? const Text('الراوتر مش بيدي قايمة حظر مقروءة دلوقتي.')
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: blocked
+                          .map((RouterDevice b) => ListTile(
+                                dense: true,
+                                title: Text(b.name),
+                                subtitle: Text(b.mac),
+                              ))
+                          .toList(),
+                    ),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('قفل')),
+        ],
+      ),
+    );
+  }
+
   String _trafficSummary() {
     final List<RouterDevice> withTraffic =
         _devices.where((RouterDevice d) => d.hasTraffic).toList();
@@ -484,6 +570,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         const SizedBox(height: 8),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.block),
+            title: const Text('المحظورين'),
+            subtitle: const Text('بنقرا من الراوتر قايمة الأجهزة المحظورة، لو متاحة.'),
+            onTap: _showBlocked,
+          ),
+        ),
         Card(
           child: ListTile(
             leading: const Icon(Icons.bug_report_outlined),

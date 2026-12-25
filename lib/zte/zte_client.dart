@@ -367,6 +367,57 @@ class ZteClient {
     return const <KeyValue>[];
   }
 
+  /// مسارات الرقابة الأبوية وفلتر الماك، قراءة فقط.
+  static const String parentalView = 'parentCtrl&Menu3Location=0';
+  static const List<String> parentalTags = <String>['firewall_parentctrl_lua.lua'];
+  static const List<String> macFilterTags = <String>[
+    'filter_mac_lua.lua',
+    'firewall_macfilter_lua.lua',
+    'wlan_macfilter_lua.lua',
+    'accessdev_macfilter_lua.lua',
+  ];
+
+  /// أي كتابة مقفولة لحد ما المسار يتأكد على الراوتر نفسه.
+  static const bool blockingEnabled = false;
+
+  Future<List<Map<String, String>>> parentalPolicies() async {
+    for (final String tag in parentalTags) {
+      try {
+        final String body = await menuData(view: parentalView, tag: tag);
+        final List<Map<String, String>> rows = parseInstances(body);
+        if (rows.isNotEmpty) return rows;
+      } catch (_) {}
+    }
+    return const <Map<String, String>>[];
+  }
+
+  Future<List<Map<String, String>>> macFilterEntries() async {
+    for (final String tag in macFilterTags) {
+      try {
+        final String body = await menuData(tag: tag);
+        final List<Map<String, String>> rows = parseInstances(body);
+        if (rows.isNotEmpty) return rows;
+      } catch (_) {}
+    }
+    return const <Map<String, String>>[];
+  }
+
+  /// المحظورين كما بيقولهم الراوتر، من أي مصدر قراءة متاح.
+  Future<List<RouterDevice>> blockedDevices() async {
+    final List<Map<String, String>> out = <Map<String, String>>[
+      ...await parentalPolicies(),
+      ...await macFilterEntries(),
+    ];
+    final Set<String> seen = <String>{};
+    final List<RouterDevice> result = <RouterDevice>[];
+    for (final Map<String, String> m in out) {
+      final RouterDevice d = _toDevice(m);
+      if (d.mac.isEmpty) continue;
+      if (seen.add(d.mac.toLowerCase())) result.add(d);
+    }
+    return result;
+  }
+
   Future<ProbeResult> probe(String tag, {String? view, String? instId}) async {
     try {
       final String body = await menuData(view: view, tag: tag, instId: instId);

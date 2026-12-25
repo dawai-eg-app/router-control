@@ -31,6 +31,12 @@ class _RawScreenState extends State<RawScreen> {
     'wlan_basic_lua.lua',
     'wlan_multi_ssid_lua.lua',
     'firewall_parentctrl_lua.lua',
+    'wlan_status_lua.lua',
+    'wlan_ssid_status_lua.lua',
+    'traffic_statistics_lua.lua',
+    'wan_statistics_lua.lua',
+    'accessdev_statistics_lua.lua',
+    'eth_interface_status_lua.lua',
   ];
 
   @override

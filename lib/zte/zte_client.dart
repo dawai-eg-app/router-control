@@ -291,6 +291,12 @@ class ZteClient {
     final String essid = pick(<String>['ESSID', 'SSID', 'EssId']);
     final String time = pick(<String>['AssociatedTime', 'ConnectTime', 'ActiveTime', 'OnlineTime', 'UpTime']);
     final String active = pick(<String>['Active', 'Status', 'Online', 'IsActive']).toLowerCase();
+    final int? rx = _toInt(pick(<String>[
+      'RxBytes', 'ReceivedBytes', 'BytesReceived', 'DownBytes', 'RecvBytes', 'Rx',
+    ]));
+    final int? tx = _toInt(pick(<String>[
+      'TxBytes', 'TransmittedBytes', 'BytesSent', 'UpBytes', 'SendBytes', 'Tx',
+    ]));
     final bool online = !(active == '0' || active == 'false' || active == 'no' || active == 'inactive');
 
     return RouterDevice(
@@ -300,7 +306,21 @@ class ZteClient {
       band: essid,
       connectedFor: time.isEmpty ? null : time,
       online: online,
+      rxBytes: rx,
+      txBytes: tx,
     );
+  }
+
+  static int? _toInt(String raw) {
+    final String t = raw.trim();
+    if (t.isEmpty) return null;
+    final int? direct = int.tryParse(t);
+    if (direct != null) return direct;
+    final RegExpMatch? m = RegExp(r'^(\d+(?:\.\d+)?)').firstMatch(t);
+    if (m == null) return null;
+    final double? v = double.tryParse(m.group(1)!);
+    if (v == null) return null;
+    return v.round();
   }
 
   Future<List<KeyValue>> lineStats() async {

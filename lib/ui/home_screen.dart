@@ -160,6 +160,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: Text(_trafficSummary(), style: theme.textTheme.bodySmall),
+        ),
         SizedBox(
           height: 48,
           child: ListView(
@@ -190,12 +194,23 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: ListTile(
                         leading: Icon(d.band.contains('5') ? Icons.wifi : Icons.wifi_2_bar),
                         title: Text(d.name),
-                        subtitle: Text(<String>[
-                          if (d.ip.isNotEmpty) d.ip,
-                          if (d.mac.isNotEmpty) d.mac,
-                          if (d.band.isNotEmpty) d.band,
-                          if (d.connectedFor != null) 'متصل من ${d.connectedFor}',
-                        ].join(' · ')),
+                        isThreeLine: d.hasTraffic,
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(<String>[
+                              if (d.ip.isNotEmpty) d.ip,
+                              if (d.mac.isNotEmpty) d.mac,
+                              if (d.band.isNotEmpty) d.band,
+                              if (d.connectedFor != null) 'متصل من ${d.connectedFor}',
+                            ].join(' · ')),
+                            if (d.hasTraffic)
+                              Text(
+                                'تحميل ${formatBytes(d.rxBytes)} · رفع ${formatBytes(d.txBytes)}',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -381,6 +396,23 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ],
     );
+  }
+
+  String _trafficSummary() {
+    final List<RouterDevice> withTraffic =
+        _devices.where((RouterDevice d) => d.hasTraffic).toList();
+    if (withTraffic.isEmpty) {
+      return 'الراوتر مش بيدي استهلاك لكل جهاز في الصفحات المتاحة. '
+          'صفحة WLAN Status بتعرض بايتات لكل شبكة (SSID) بس، مش لكل جهاز، '
+          'ومفيش أرقام مخترعة هنا.';
+    }
+    int rx = 0;
+    int tx = 0;
+    for (final RouterDevice d in withTraffic) {
+      rx += d.rxBytes ?? 0;
+      tx += d.txBytes ?? 0;
+    }
+    return 'إجمالي الشبكة: تحميل ${formatBytes(rx)} · رفع ${formatBytes(tx)}';
   }
 
   String _lineLabel(String key) {

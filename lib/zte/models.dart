@@ -5,6 +5,8 @@ class RouterDevice {
   final String band;
   final String? connectedFor;
   final bool online;
+  final int? rxBytes;
+  final int? txBytes;
 
   const RouterDevice({
     required this.name,
@@ -13,7 +15,22 @@ class RouterDevice {
     required this.band,
     this.connectedFor,
     this.online = true,
+    this.rxBytes,
+    this.txBytes,
   });
+
+  bool get hasTraffic => rxBytes != null || txBytes != null;
+}
+
+String formatBytes(int? bytes) {
+  if (bytes == null) return '';
+  if (bytes < 1024) return '$bytes بايت';
+  final double kb = bytes / 1024;
+  if (kb < 1024) return '${kb.toStringAsFixed(1)} كيلو';
+  final double mb = kb / 1024;
+  if (mb < 1024) return '${mb.toStringAsFixed(1)} ميجا';
+  final double gb = mb / 1024;
+  return '${gb.toStringAsFixed(2)} جيجا';
 }
 
 class WifiNetwork {

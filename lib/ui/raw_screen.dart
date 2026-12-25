@@ -57,25 +57,25 @@ class _RawScreenState extends State<RawScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('بيانات خام')),
+      appBar: AppBar(title: const Text('فحص الراوتر')),
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: <Widget>[
-          const Text('الشاشة دي للتشخيص. بترسل قراءة للراوتر وبتعرض رده زي ما هو، ومبتغيّرش أي إعداد.'),
+          const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد زي ما هو، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
           const SizedBox(height: 12),
           TextField(
             controller: _tag,
-            decoration: const InputDecoration(labelText: 'اسم الصفحة (tag)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'اسم الصفحة', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _inst,
-            decoration: const InputDecoration(labelText: 'OBJ (اختياري)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'كود الجهاز (اختياري)', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 8),
           TextField(
             controller: _view,
-            decoration: const InputDecoration(labelText: 'view (اختياري)', border: OutlineInputBorder()),
+            decoration: const InputDecoration(labelText: 'صفحة العرض (اختياري)', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -92,7 +92,7 @@ class _RawScreenState extends State<RawScreen> {
             onPressed: _busy ? null : _run,
             child: _busy
                 ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Text('اقرأ'),
+                : const Text('اقرأ من الراوتر'),
           ),
           const SizedBox(height: 12),
           if (_result != null) ...<Widget>[

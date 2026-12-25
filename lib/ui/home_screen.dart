@@ -329,7 +329,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _lineTab(ThemeData theme) {
     if (_line.isEmpty) {
-      return _errorBox(theme, 'مش قادرين نقرا أرقام الخط من الراوتر. جرّب تحديث، ولو فضلت فاضية ابعتلنا شاشة «بيانات خام».');
+      return _errorBox(theme, 'مش قادرين نقرا أرقام الخط من الراوتر. جرّب تحديث، ولو فضلت فاضية ابعتلنا صورة من شاشة «فحص الراوتر».');
     }
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -395,7 +395,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Text('حول', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 if (_info.isEmpty)
-                  const Text('بيانات الجهاز مش ظاهرة. شوف شاشة «بيانات خام».')
+                  const Text('بيانات الجهاز مش ظاهرة. شوف شاشة «فحص الراوتر».')
                 else
                   ..._info.take(8).map((KeyValue kv) => Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
@@ -428,8 +428,8 @@ class _HomeScreenState extends State<HomeScreen> {
         Card(
           child: ListTile(
             leading: const Icon(Icons.bug_report_outlined),
-            title: const Text('بيانات خام'),
-            subtitle: const Text('للتشخيص: بنجيب ردود الراوتر عشان نضبط التطبيق.'),
+            title: const Text('فحص الراوتر'),
+            subtitle: const Text('بنسأل الراوتر عن بياناته ونعرضها، من غير أي تغيير.'),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => RawScreen(client: widget.client)),
             ),

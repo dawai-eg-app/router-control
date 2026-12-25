@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../zte/models.dart';
+import '../zte/scrubber.dart';
 import '../zte/zte_client.dart';
 
 class RawScreen extends StatefulWidget {
@@ -61,7 +62,9 @@ class _RawScreenState extends State<RawScreen> {
       body: ListView(
         padding: const EdgeInsets.all(12),
         children: <Widget>[
-          const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد زي ما هو، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
+          const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
+          const SizedBox(height: 6),
+          const Text('الأسماء والماكات والباسوردات وأرقام الأجهزة بتتشال تلقائيًا من العرض، فمفيش بيانات شخصية تطلع في صورة.'),
           const SizedBox(height: 12),
           TextField(
             controller: _tag,
@@ -104,7 +107,7 @@ class _RawScreenState extends State<RawScreen> {
                 IconButton(
                   icon: const Icon(Icons.copy),
                   tooltip: 'نسخ',
-                  onPressed: () => Clipboard.setData(ClipboardData(text: _result!.body)),
+                  onPressed: () => Clipboard.setData(ClipboardData(text: Scrubber.scrub(_result!.body))),
                 ),
               ],
             ),
@@ -113,7 +116,7 @@ class _RawScreenState extends State<RawScreen> {
               padding: const EdgeInsets.all(8),
               color: Theme.of(context).colorScheme.surfaceContainerHighest,
               child: SelectableText(
-                _result!.body,
+                Scrubber.scrub(_result!.body),
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
               ),
             ),

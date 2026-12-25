@@ -19,7 +19,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   bool _busy = false;
   bool _advanced = false;
+  bool _locked = false;
   String? _error;
+  ZteClient? _client;
+  String _clientAddress = '';
 
   @override
   void initState() {
@@ -62,7 +65,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _busy = true;
       _error = null;
     });
-    final client = ZteClient(_normalize(_address.text));
+    final String address = _normalize(_address.text);
+    if (_client == null || _clientAddress != address) {
+      _client = ZteClient(address);
+      _clientAddress = address;
+    }
+    final ZteClient client = _client!;
     try {
       await client.login(username: _user.text.trim(), password: _password.text);
       try {
@@ -75,7 +83,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      final bool locked = e is ZteException && e.locked;
+      setState(() {
+        _error = e.toString();
+        _locked = locked || client.lockout;
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -116,6 +128,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   TextField(
                     controller: _password,
                     obscureText: true,
+                    enabled: !_locked,
                     decoration: const InputDecoration(
                       labelText: 'باسورد الأدمن',
                       border: OutlineInputBorder(),
@@ -151,7 +164,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ],
                   const SizedBox(height: 16),
                   FilledButton(
-                    onPressed: _busy ? null : _connect,
+                    onPressed: (_busy || _locked) ? null : _connect,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: _busy

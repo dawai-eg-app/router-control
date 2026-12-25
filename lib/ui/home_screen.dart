@@ -31,6 +31,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _filter = 'الكل';
 
+  static const List<String> _cveFirmware = <String>['V6.0.10P2_TE', 'V6.0.10P3N3_TE'];
+
+  String? get _firmware => widget.client.firmwareVersion;
+
   @override
   void initState() {
     super.initState();
@@ -302,9 +306,24 @@ class _HomeScreenState extends State<HomeScreen> {
     band.dispose();
   }
 
-  void _showQr(WifiNetwork n) {
+  Future<void> _showQr(WifiNetwork n) async {
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('كود الشبكة'),
+        content: const Text(
+          'الكود ده بيدي أي حد يشوفه إنه يدخل الشبكة من غير باسورد. '
+          'خد بالك من لقطات الشاشة ومن مشاركة الصورة. تحب تعرضه؟',
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اعرض الكود')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     final String data = 'WIFI:T:WPA;S:${n.ssid};P:${n.password};;';
-    showDialog<void>(
+    await showDialog<void>(
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: Text(n.ssid),
@@ -406,24 +425,32 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        Card(
-          color: theme.colorScheme.errorContainer,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text('ملاحظة أمان', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 6),
-                const Text(
-                  'النسخة اللي على راوترك فيها ثغرة معروفة (CVE-2026-34472) بتسمح لأي جهاز على نفس الشبكة يقرا باسورد الواي فاي. '
-                  'الحل المؤقت: باسورد واي فاي قوي، ومتديش الشبكة لحد غريب، وخلي باسورد الأدمن مختلف عن باسورد الواي فاي. '
-                  'ولما WE تنزل تحديث، نزّله.',
-                ),
-              ],
+        if (_firmware != null && _cveFirmware.contains(_firmware))
+          Card(
+            color: theme.colorScheme.errorContainer,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('تحذير أمني منشور', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 6),
+                  Text(
+                    'الإصدار اللي على الراوتر ($_firmware) مذكور في تحذير منشور على NVD رقم CVE-2026-34472: '
+                    'أي جهاز على نفس الشبكة يقدر يقرا باسورد الواي فاي. '
+                    'التوصية: راجع WE بخصوص تحديث للراوتر، وخلي باسورد الواي فاي قوي ومختلف عن باسورد الأدمن.',
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (_firmware != null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('إصدار الراوتر: $_firmware. مفيش تحذير منشور مطابق للإصدار ده في التطبيق.'),
             ),
           ),
-        ),
         const SizedBox(height: 8),
         Card(
           child: ListTile(
@@ -436,6 +463,12 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         const SizedBox(height: 8),
+        const SizedBox(height: 8),
+        Text(
+          'النسخة دي قراءة فقط: بتقرا من الراوتر ومبتغيّرش أي إعداد.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 4),
         Text(
           'التطبيق ده بيتكلم مع الراوتر على شبكة البيت بس. مفيش حسابات، ومفيش إرسال لأي سيرفر برّه.',
           style: theme.textTheme.bodySmall,

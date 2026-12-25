@@ -54,14 +54,21 @@ jobs:
         continue-on-error: true
         run: flutter analyze
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Build APK (all devices)
+        run: |
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/router-control-universal.apk
+
+      - name: Build APK (arm64 only, smaller)
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/router-control-arm64.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: router-control-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/*.apk
 
       - name: Publish release asset
         uses: softprops/action-gh-release@v2
@@ -69,4 +76,4 @@ jobs:
           tag_name: v0.1.${{ github.run_number }}
           name: v0.1.${{ github.run_number }}
           body: بناء تلقائي من الكود.
-          files: build/app/outputs/flutter-apk/app-release.apk
+          files: build/app/outputs/flutter-apk/*.apk

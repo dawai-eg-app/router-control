@@ -75,6 +75,21 @@ class _RawScreenState extends State<RawScreen> {
           const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
           const SizedBox(height: 6),
           const Text('الأسماء والماكات والباسوردات وأرقام الأجهزة بتتشال تلقائيًا من العرض، فمفيش بيانات شخصية تطلع في صورة.'),
+          const SizedBox(height: 8),
+          if (SecurityDiagnostics.events.isNotEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    const Text('سجل الأمان (في الذاكرة فقط)'),
+                    const SizedBox(height: 4),
+                    ...SecurityDiagnostics.events.map((String event) => Text(event)),
+                  ],
+                ),
+              ),
+            ),
           const SizedBox(height: 12),
           TextField(
             controller: _tag,

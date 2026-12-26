@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -7,11 +8,27 @@ import 'package:xml/xml.dart';
 import 'models.dart';
 
 class ZteException implements Exception {
-  ZteException(this.message, {this.locked = false});
+  ZteException(this.message, {this.locked = false, this.securityBlocked = false});
   final String message;
   final bool locked;
+  final bool securityBlocked;
   @override
   String toString() => message;
+}
+
+/// Short-lived, in-memory diagnostics. Values supplied by the user are never logged.
+class SecurityDiagnostics {
+  static final List<String> _events = <String>[];
+  static List<String> get events => List<String>.unmodifiable(_events);
+
+  static void recordBlockedAddress() => _record('اترفض عنوان غير محلي قبل الاتصال.');
+  static void recordBlockedRedirect() => _record('اترفض تحويل HTTP قبل متابعة الاتصال.');
+  static void recordBlockedWrite() => _record('اترفضت محاولة كتابة إعدادات؛ الكتابة مقفولة في هذا الإصدار.');
+
+  static void _record(String message) {
+    _events.add('${DateTime.now().toIso8601String()} · $message');
+    if (_events.length > 30) _events.removeAt(0);
+  }
 }
 
 /// عميل محلي لراوتر ZTE على شبكة البيت.
@@ -24,14 +41,26 @@ class ZteException implements Exception {
 /// - مفيش تخزين نصي لأي باسورد أو توكن، ومفيش لوج بيكتبهم.
 /// - محلل XML بيرفض أي مستند فيه DTD أو ENTITY (حماية من XXE).
 class ZteClient {
-  ZteClient(this.baseUrl);
+  factory ZteClient(
+    String routerIpv4, {
+    http.Client? httpClient,
+    Duration minRequestGap = const Duration(milliseconds: 1200),
+  }) {
+    final String host = normalizeRouterIpv4(routerIpv4);
+    return ZteClient._(host, httpClient ?? http.Client(), minRequestGap);
+  }
 
+  ZteClient._(this._host, this._http, this._minGap) : baseUrl = 'http://$_host';
+
+  final String _host;
   final String baseUrl;
-  final http.Client _http = http.Client();
+  final http.Client _http;
+  final Duration _minGap;
   final Map<String, String> _cookies = {};
 
   String? _sessionToken;
   bool _loggedIn = false;
+  bool _closed = false;
   int _loginFailures = 0;
   DateTime _lastRequest = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -43,9 +72,8 @@ class ZteClient {
   bool get writesAllowed => false;
 
   bool get isLoggedIn => _loggedIn;
+  bool get isClosed => _closed;
   bool get lockout => _loginFailures >= 2;
-
-  static const Duration _minGap = Duration(milliseconds: 1200);
 
   static const List<String> accessObjCandidates = <String>[
     'OBJ_ACCESSDEV_ID',
@@ -58,6 +86,45 @@ class ZteClient {
     'device_info_lua.lua',
     'system_info_lua.lua',
   ];
+
+  static String normalizeRouterIpv4(String raw) {
+    final String input = raw.trim();
+    final InternetAddress? address = InternetAddress.tryParse(input);
+    if (address == null || address.type != InternetAddressType.IPv4 || address.address != input) {
+      throw const FormatException('A canonical IPv4 address is required.');
+    }
+    final List<int> octets = address.rawAddress;
+    final bool privateRange = octets[0] == 10 ||
+        (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) ||
+        (octets[0] == 192 && octets[1] == 168);
+    if (!privateRange) {
+      throw const FormatException('Only RFC1918 IPv4 addresses are allowed.');
+    }
+    return address.address;
+  }
+
+  bool _isAllowedUri(Uri uri) {
+    try {
+      return uri.scheme == 'http' &&
+          uri.host == _host &&
+          uri.port == 80 &&
+          uri.userInfo.isEmpty &&
+          normalizeRouterIpv4(uri.host) == _host;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  Uri _requestUri(String pathAndQuery) {
+    try {
+      final Uri uri = Uri.parse('$baseUrl$pathAndQuery');
+      if (_isAllowedUri(uri)) return uri;
+    } on FormatException {
+      // Malformed request paths are rejected and never sent.
+    }
+    SecurityDiagnostics.recordBlockedAddress();
+    throw ZteException('اترفض الطلب: الاتصال مسموح بعنوان IPv4 خاص فقط.', securityBlocked: true);
+  }
 
   Map<String, String> get _headers => <String, String>{
         if (_cookies.isNotEmpty)
@@ -84,29 +151,63 @@ class ZteClient {
     }
   }
 
-  Future<String> _get(String pathAndQuery) async {
+  Future<http.Response> _send(http.Request request, Duration timeout) async {
+    if (!_isAllowedUri(request.url)) {
+      SecurityDiagnostics.recordBlockedAddress();
+      throw ZteException('اترفض الطلب: الاتصال مسموح بعنوان IPv4 خاص فقط.', securityBlocked: true);
+    }
+    request.followRedirects = false;
     await _throttle();
-    final http.Response r = await _http
-        .get(Uri.parse('$baseUrl$pathAndQuery'), headers: _headers)
-        .timeout(const Duration(seconds: 12));
-    _storeCookies(r);
-    return r.body;
+    final http.StreamedResponse streamed = await _http.send(request).timeout(timeout);
+    if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      await streamed.stream.drain<void>();
+      SecurityDiagnostics.recordBlockedRedirect();
+      throw ZteException('الراوتر طلب تحويل الاتصال؛ التطبيق رفض التحويل.', securityBlocked: true);
+    }
+    final http.Response response = await http.Response.fromStream(streamed);
+    _storeCookies(response);
+    return response;
+  }
+
+  Future<String> _get(String pathAndQuery) async {
+    final http.Request request = http.Request('GET', _requestUri(pathAndQuery))
+      ..headers.addAll(_headers)
+      ..followRedirects = false;
+    return (await _send(request, const Duration(seconds: 12))).body;
   }
 
   Future<String> _post(String pathAndQuery, Map<String, String> body) async {
-    await _throttle();
-    final http.Response r = await _http
-        .post(
-          Uri.parse('$baseUrl$pathAndQuery'),
-          headers: <String, String>{
-            ..._headers,
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: body,
-        )
-        .timeout(const Duration(seconds: 15));
-    _storeCookies(r);
-    return r.body;
+    final Uri uri = _requestUri(pathAndQuery);
+    const Set<String> loginFields = <String>{'action', 'Username', 'Password', '_sessionTOKEN'};
+    final bool isLoginOnly = uri.path == '/' &&
+        uri.queryParameters['_type'] == 'loginData' &&
+        uri.queryParameters['_tag'] == 'login_entry' &&
+        body['action'] == 'login' &&
+        body['Username']?.isNotEmpty == true &&
+        body['Password']?.isNotEmpty == true &&
+        body.keys.every(loginFields.contains);
+    if (!isLoginOnly) {
+      SecurityDiagnostics.recordBlockedWrite();
+      throw ZteException(
+        'طلبات POST لإعدادات الراوتر مقفولة في هذا الإصدار.',
+        securityBlocked: true,
+      );
+    }
+    final http.Request request = http.Request('POST', uri)
+      ..headers.addAll(_headers)
+      ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
+      ..bodyFields = body
+      ..followRedirects = false;
+    return (await _send(request, const Duration(seconds: 15))).body;
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _cookies.clear();
+    _sessionToken = null;
+    _loggedIn = false;
+    _http.close();
   }
 
   Future<void> login({required String username, required String password}) async {
@@ -173,7 +274,9 @@ class ZteClient {
         final String t = _xmlText(body);
         if (t.length >= 64 && RegExp(r'^[0-9A-Fa-f]+$').hasMatch(t)) return true;
         if (t.contains('BEGIN PUBLIC KEY') || t.contains('MII')) return true;
-      } catch (_) {}
+      } catch (e) {
+        if (e is ZteException && e.securityBlocked) rethrow;
+      }
     }
     return false;
   }
@@ -231,19 +334,16 @@ class ZteClient {
     return t;
   }
 
-  Future<String> rawGet(String pathAndQuery) => _get(pathAndQuery);
-
   Future<String> menuData({
     String? view,
     required String tag,
     String? instId,
-    String type = 'menuData',
   }) async {
     if (!_loggedIn) throw ZteException('مش مسجل دخول.');
     if (view != null && view.isNotEmpty) {
       await _get('/?_type=menuView&_tag=$view');
     }
-    final StringBuffer q = StringBuffer('/?_type=$type&_tag=$tag');
+    final StringBuffer q = StringBuffer('/?_type=menuData&_tag=$tag');
     if (instId != null && instId.isNotEmpty) q.write('&_InstID=$instId');
     return _get(q.toString());
   }
@@ -445,16 +545,17 @@ class ZteClient {
     return parseInstances(body);
   }
 
-  /// كتابة على الراوتر. ممنوع تتنادى من غير مسار بيقرا قبلها وبيتأكد بعدها.
+  /// Fail-closed compatibility guard: configuration writes are disabled in v0.1.4.
   Future<String> menuWrite({
     required String tag,
     String? instId,
     required Map<String, String> params,
   }) async {
-    if (!_loggedIn) throw ZteException('مش مسجل دخول.');
-    final StringBuffer q = StringBuffer('/?_type=menuData&_tag=$tag');
-    if (instId != null && instId.isNotEmpty) q.write('&_InstID=$instId');
-    return _post(q.toString(), params);
+    SecurityDiagnostics.recordBlockedWrite();
+    throw ZteException(
+      'الكتابة على إعدادات الراوتر مقفولة في هذا الإصدار.',
+      securityBlocked: true,
+    );
   }
 
   /// هل رد الراوتر على كتابة بيقول إن الطلب اتقبل؟ ده مش دليل على إن التغيير

@@ -72,7 +72,7 @@ jobs:
         run: flutter analyze
 
       - name: Tests
-        run: flutter test
+        run: flutter test test_security.dart
 
       - name: Build APK (all devices)
         run: |

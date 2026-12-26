@@ -37,6 +37,10 @@ class _RawScreenState extends State<RawScreen> {
     'wan_statistics_lua.lua',
     'accessdev_statistics_lua.lua',
     'eth_interface_status_lua.lua',
+    'qos_global_lua.lua',
+    'qos_classification_lua.lua',
+    'qos_policing_lua.lua',
+    'sntp_lua.lua',
   ];
 
   @override

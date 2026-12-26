@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import '../zte/models.dart';
 import '../zte/zte_client.dart';
+import 'control_screen.dart';
 import 'raw_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final FlutterSecureStorage _store = const FlutterSecureStorage();
 
   int _tab = 0;
+  bool _controlOpened = false;
   bool _loading = true;
   String? _error;
 
@@ -125,6 +127,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 index: _tab,
                 children: <Widget>[
                   _devicesTab(theme),
+                  _controlTab(theme),
                   _networksTab(theme),
                   _lineTab(theme),
                   _moreTab(theme),
@@ -133,9 +136,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
-        onDestinationSelected: (int i) => setState(() => _tab = i),
+        onDestinationSelected: (int i) => setState(() {
+          _tab = i;
+          if (i == 1) _controlOpened = true;
+        }),
         destinations: const <NavigationDestination>[
           NavigationDestination(icon: Icon(Icons.devices), label: 'الأجهزة'),
+          NavigationDestination(icon: Icon(Icons.tune), label: 'التحكم'),
           NavigationDestination(icon: Icon(Icons.wifi), label: 'الشبكات'),
           NavigationDestination(icon: Icon(Icons.speed), label: 'الخط'),
           NavigationDestination(icon: Icon(Icons.more_horiz), label: 'المزيد'),
@@ -223,6 +230,21 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ],
     );
+  }
+
+  Widget _controlTab(ThemeData theme) {
+    if (!_controlOpened) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'شاشة التحكم بتقرا حالة الرقابة الأبوية والـQoS من الراوتر. افتحها من تحت.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return ControlScreen(client: widget.client);
   }
 
   Widget _networksTab(ThemeData theme) {
@@ -404,45 +426,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _blockDevice(RouterDevice d) async {
-    if (!ZteClient.blockingEnabled) {
-      await showDialog<void>(
-        context: context,
-        builder: (BuildContext ctx) => AlertDialog(
-          title: const Text('الحظر لسه مش مفعّل'),
-          content: Text(
-            'الحظر محتاج خطوة تأكيد واحدة على راوترك: نقرا قايمة الحظر من الراوتر الأول. '
-            'لو مش موجودة، منفعّلش كتابة عمياء.\n\nالجهاز: ${d.name}',
-          ),
-          actions: <Widget>[
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
-          ],
-        ),
-      );
-      return;
-    }
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: Text('حظر ${d.name}'),
-        content: const Text('هتقطع النت عن الجهاز ده لحد ما تفك الحظر. تحب تكمل؟'),
-        actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('احظر')),
-        ],
-      ),
+    setState(() => _controlOpened = true);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ControlScreen(client: widget.client)),
     );
-    if (ok != true || !mounted) return;
-    setState(() => _loading = true);
-    try {
-      await _refresh();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم إرسال الطلب. راجع قايمة المحظورين للتأكيد.')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('فشل: $e')));
-    }
+    if (mounted) await _refresh();
   }
 
   Future<void> _showBlocked() async {

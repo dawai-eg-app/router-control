@@ -427,6 +427,52 @@ class ZteClient {
     }
   }
 
+  /// صفحة الراوتر كـHTML. بنستخدمها بس عشان نعرف اسم أمر الكتابة اللي
+  /// الصفحة نفسها بتستخدمه، مش عشان نخمّنه.
+  Future<String> menuView(String view) async {
+    if (!_loggedIn) throw ZteException('مش مسجل دخول.');
+    return _get('/?_type=menuView&_tag=$view');
+  }
+
+  /// قراءة كيانات صفحة. بترجع فاضية لو الصفحة مش موجودة أو الرد مش مفهوم.
+  Future<List<Map<String, String>>> readInstances({
+    String? view,
+    required String tag,
+    String? instId,
+  }) async {
+    if (!_loggedIn) throw ZteException('مش مسجل دخول.');
+    final String body = await menuData(view: view, tag: tag, instId: instId);
+    return parseInstances(body);
+  }
+
+  /// كتابة على الراوتر. ممنوع تتنادى من غير مسار بيقرا قبلها وبيتأكد بعدها.
+  Future<String> menuWrite({
+    required String tag,
+    String? instId,
+    required Map<String, String> params,
+  }) async {
+    if (!_loggedIn) throw ZteException('مش مسجل دخول.');
+    final StringBuffer q = StringBuffer('/?_type=menuData&_tag=$tag');
+    if (instId != null && instId.isNotEmpty) q.write('&_InstID=$instId');
+    return _post(q.toString(), params);
+  }
+
+  /// هل رد الراوتر على كتابة بيقول إن الطلب اتقبل؟ ده مش دليل على إن التغيير
+  /// حصل: الدليل هو القراءة اللي بعده.
+  static bool responseOk(String body) {
+    final String t = body.trim();
+    if (t.isEmpty) return false;
+    final RegExpMatch? m = RegExp(
+      r'<IF_ERRORSTR>\s*(?:<!\[CDATA\[)?\s*([A-Za-z]+)',
+      caseSensitive: false,
+    ).firstMatch(t);
+    if (m != null) {
+      final String? v = m.group(1);
+      return v != null && v.toUpperCase() == 'SUCC';
+    }
+    return t.contains('SUCC');
+  }
+
   static List<Map<String, String>> parseInstances(String body) {
     final String t = body.trim();
     if (!t.startsWith('<')) return const <Map<String, String>>[];

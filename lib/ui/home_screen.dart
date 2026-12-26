@@ -38,6 +38,12 @@ class _HomeScreenState extends State<HomeScreen> {
   String? get _firmware => widget.client.firmwareVersion;
 
   @override
+  void dispose() {
+    widget.client.close();
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
     _loadNetworks();

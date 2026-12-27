@@ -1,24 +1,5 @@
 import 'zte_client.dart';
 
-/// نتيجة أي محاولة كتابة على الراوتر.
-///
-/// قاعدة ثابتة: مفيش "نجاح" غير لما القراءة بعد الكتابة تأكد إن التغيير موجود.
-enum WriteStatus { ok, blocked, unverified, error }
-
-class WriteOutcome {
-  const WriteOutcome(this.status, this.message);
-
-  final WriteStatus status;
-  final String message;
-
-  bool get isOk => status == WriteStatus.ok;
-
-  static WriteOutcome blocked(String message) => WriteOutcome(WriteStatus.blocked, message);
-  static WriteOutcome ok(String message) => WriteOutcome(WriteStatus.ok, message);
-  static WriteOutcome unverified(String message) => WriteOutcome(WriteStatus.unverified, message);
-  static WriteOutcome error(String message) => WriteOutcome(WriteStatus.error, message);
-}
-
 /// نافذة زمنية في اليوم، بالدقايق من نص الليل.
 class TimeWindow {
   const TimeWindow(this.startMin, this.endMin);
@@ -116,8 +97,6 @@ class ParentalSchema {
   final String? idField;
   final List<String> fieldNames;
 
-  bool get canCopy => macField.isNotEmpty && startField != null && endField != null;
-
   static ParentalSchema? learn(List<Map<String, String>> rows) {
     if (rows.isEmpty) return null;
     final Map<String, String> merged = <String, String>{};
@@ -185,51 +164,7 @@ class ParentalSchema {
     );
   }
 
-  /// بنبني حقول قاعدة جديدة من نسخة قاعدة موجودة، وبنغيّر بس اللي بيعرّف الجهاز.
-  ///
-  /// لو أي حقل لسه بيشاور على الجهاز القديم، بنرفض (بنرجع null) بدل ما نكتب
-  /// قاعدة ممكن تتحط على الجهاز الغلط.
-  Map<String, String>? copyFor({
-    required Map<String, String> template,
-    required String templateMac,
-    required String newMac,
-    required String newName,
-  }) {
-    final Map<String, String> out = Map<String, String>.from(template);
-    final String oldMac = templateMac.trim().toLowerCase();
-    final String target = newMac.trim();
 
-    if (idField != null) out.remove(idField);
-
-    for (final String key in out.keys.toList()) {
-      final String val = (out[key] ?? '').trim().toLowerCase();
-      if (oldMac.isNotEmpty && val == oldMac) {
-        out[key] = target;
-      }
-    }
-    if (nameField != null) out[nameField!] = newName;
-    final String? ident = identityField;
-    if (ident != null && ident != nameField) {
-      final String identVal = (out[ident] ?? '').trim().toLowerCase();
-      if (identVal == oldMac || identVal.isEmpty) {
-        out[ident] = target;
-      }
-    }
-    out[macField] = target;
-
-    for (final MapEntry<String, String> e in out.entries) {
-      if (oldMac.isNotEmpty && e.value.trim().toLowerCase() == oldMac) return null;
-    }
-    bool hasTarget = false;
-    for (final String v in out.values) {
-      if (v.trim().toLowerCase() == target.toLowerCase()) {
-        hasTarget = true;
-        break;
-      }
-    }
-    if (!hasTarget) return null;
-    return out;
-  }
 }
 
 /// حالة قراءة صفحة الرقابة الأبوية.
@@ -248,10 +183,10 @@ class ParentalRead {
   final String instUsed;
   final String? error;
 
-  bool get canWrite => schema != null && schema!.canCopy;
+  bool get canWrite => false;
 }
 
-/// قراءة وكتابة الرقابة الأبوية. كل كتابة بتتأكد بقراءة بعدها.
+/// قراءة الرقابة الأبوية فقط. لا توجد عمليات كتابة في v0.1.4.
 class ParentalControl {
   ParentalControl(this.client);
 
@@ -313,88 +248,7 @@ class ParentalControl {
     return null;
   }
 
-  /// بتضيف قاعدة لجهاز واحد، وبعدها بتقرا تاني وتتأكد.
-  Future<WriteOutcome> addRule({
-    required ParentalRead before,
-    required ParentalRule template,
-    required String mac,
-    required String name,
-  }) async {
-    final ParentalSchema? schema = before.schema;
-    if (schema == null || !schema.canCopy) {
-      return WriteOutcome.blocked('مفيش أسماء حقول مؤكدة من الراوتر، فمفيش كتابة.');
-    }
-    final Map<String, String>? params = schema.copyFor(
-      template: template.raw,
-      templateMac: template.mac,
-      newMac: mac,
-      newName: name,
-    );
-    if (params == null) {
-      return WriteOutcome.blocked(
-        'مش قادرين ننسخ القاعدة بأمان للجهاز ده: فيه حقل لسه بيشاور على الجهاز القديم.',
-      );
-    }
 
-    final String action = await _addAction();
-    if (action.isEmpty) {
-      return WriteOutcome.blocked(
-        'مش لاقيينين اسم أمر الإضافة في صفحة الراوتر، فمفيش كتابة من غير تأكيد.',
-      );
-    }
-
-    params['IF_ACTION'] = action;
-
-    try {
-      final String response = await client.menuWrite(
-        tag: before.tagUsed,
-        instId: before.instUsed,
-        params: params,
-      );
-      if (!ZteClient.responseOk(response)) {
-        return WriteOutcome.error('الراوتر رفض الطلب. مفيش تغيير.');
-      }
-    } catch (e) {
-      return WriteOutcome.error('الطلب مشي وصل. مفيش تغيير مؤكد: $e');
-    }
-
-    final ParentalRead after = await read();
-    for (final ParentalRule r in after.rules) {
-      if (r.mac.toLowerCase() != mac.trim().toLowerCase()) continue;
-      final bool sameWindow = r.startMin == template.startMin && r.endMin == template.endMin;
-      if (sameWindow && r.enabled) {
-        return WriteOutcome.ok('القراءة أكدت القاعدة على الجهاز: ${r.windowText}.');
-      }
-      return WriteOutcome.unverified(
-        'القاعدة ظهرت للجهاز بس مش بنفس الجدول (${r.windowText}). راجعها من صفحة الراوتر.',
-      );
-    }
-    return WriteOutcome.unverified(
-      'الراوتر قبل الطلب، لكن القراءة مش لاقية قاعدة للجهاز ده. متعتمدش عليها، وراجع صفحة الرقابة الأبوية.',
-    );
-  }
-
-  Future<String> _addAction() async {
-    try {
-      final String html = await client.menuView(ZteClient.parentalView);
-      final List<String> actions = _actionsIn(html);
-      for (final String preferred in <String>['Add', 'add', 'Apply', 'apply']) {
-        if (actions.contains(preferred)) return preferred;
-      }
-      if (actions.length == 1) return actions.first;
-    } catch (_) {}
-    return '';
-  }
-
-  static List<String> _actionsIn(String html) {
-    final Set<String> out = <String>{};
-    final RegExp re = RegExp(r'''IF_ACTION\s*[=:,]\s*['"]([A-Za-z_]+)['"]''');
-    for (final RegExpMatch m in re.allMatches(html)) {
-      final String? g = m.group(1);
-      if (g != null && g.isNotEmpty) out.add(g);
-    }
-    return out.toList();
-  }
 }
 
 /// حالة QoS كما هي مقروءة. قراءة بس: مفيش كتابة على صفحة QoS في النسخة دي.

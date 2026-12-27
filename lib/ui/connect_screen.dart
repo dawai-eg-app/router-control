@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter/services.dart';
 
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
@@ -12,8 +12,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
-  final FlutterSecureStorage _store = const FlutterSecureStorage();
-  final TextEditingController _address = TextEditingController(text: 'http://192.168.1.1');
+  final TextEditingController _address = TextEditingController(text: '192.168.1.1');
   final TextEditingController _user = TextEditingController(text: 'admin');
   final TextEditingController _password = TextEditingController();
 
@@ -25,39 +24,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String _clientAddress = '';
 
   @override
-  void initState() {
-    super.initState();
-    _loadSaved();
-  }
-
-  Future<void> _loadSaved() async {
-    try {
-      final savedAddress = await _store.read(key: 'router_address');
-      final savedPassword = await _store.read(key: 'router_password');
-      if (!mounted) return;
-      setState(() {
-        if (savedAddress != null && savedAddress.isNotEmpty) _address.text = savedAddress;
-        if (savedPassword != null) _password.text = savedPassword;
-      });
-    } catch (_) {}
-  }
-
-  @override
   void dispose() {
     _address.dispose();
     _user.dispose();
+    _password.clear();
     _password.dispose();
+    _client?.close();
     super.dispose();
-  }
-
-  String _normalize(String raw) {
-    var a = raw.trim();
-    if (a.isEmpty) a = '192.168.1.1';
-    if (!a.startsWith('http://') && !a.startsWith('https://')) a = 'http://$a';
-    while (a.endsWith('/')) {
-      a = a.substring(0, a.length - 1);
-    }
-    return a;
   }
 
   Future<void> _connect() async {
@@ -65,30 +38,34 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _busy = true;
       _error = null;
     });
-    final String address = _normalize(_address.text);
-    if (_client == null || _clientAddress != address) {
-      _client = ZteClient(address);
-      _clientAddress = address;
-    }
-    final ZteClient client = _client!;
+
     try {
+      final String address = ZteClient.normalizeRouterIpv4(_address.text);
+      if (_client == null || _clientAddress != address || _client!.isClosed) {
+        _client?.close();
+        _client = ZteClient(address);
+        _clientAddress = address;
+      }
+      final ZteClient client = _client!;
       await client.login(username: _user.text.trim(), password: _password.text);
-      try {
-        await _store.write(key: 'router_address', value: client.baseUrl);
-        await _store.write(key: 'router_password', value: _password.text);
-      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => HomeScreen(client: client)),
       );
+    } on FormatException {
+      SecurityDiagnostics.recordBlockedAddress();
+      if (mounted) {
+        setState(() => _error = 'اكتب عنوان IPv4 خاص بالشبكة المحلية فقط، مثل 192.168.1.1.');
+      }
     } catch (e) {
       if (!mounted) return;
       final bool locked = e is ZteException && e.locked;
       setState(() {
         _error = e.toString();
-        _locked = locked || client.lockout;
+        _locked = locked || (_client?.lockout ?? false);
       });
     } finally {
+      _password.clear();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -111,16 +88,20 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   Text('تحكم الراوتر', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
                   const SizedBox(height: 6),
                   Text(
-                    'بيشتغل على شبكة البيت بس، ومفيش أي حاجة بتطلع برّه.',
+                    'الاتصال محلي بعنوان IPv4 خاص فقط. الاتصال غير مشفّر، فلا تستخدم التطبيق خارج شبكة موثوقة.',
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 24),
                   TextField(
                     controller: _address,
-                    keyboardType: TextInputType.url,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                    ],
                     decoration: const InputDecoration(
-                      labelText: 'عنوان الراوتر',
+                      labelText: 'عنوان IPv4 المحلي للراوتر',
+                      hintText: '192.168.1.1',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -131,6 +112,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     enabled: !_locked,
                     decoration: const InputDecoration(
                       labelText: 'باسورد الأدمن',
+                      helperText: 'لا يُحفظ على الجهاز، ويُستخدم للجلسة الحالية فقط.',
                       border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _busy ? null : _connect(),
@@ -175,12 +157,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
                             )
                           : const Text('دخول'),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'الباسورد بيتخزن على جهازك بس، ومش بيتبعت لأي مكان.',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall,
                   ),
                 ],
               ),

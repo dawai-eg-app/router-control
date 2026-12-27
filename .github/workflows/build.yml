@@ -2,8 +2,14 @@ name: build-apk
 
 on:
   push:
-    branches: [ main ]
+    branches: [main, security-v0-1-4]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish v0.1.4 release after all checks pass
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -15,6 +21,9 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      APP_VERSION: 0.1.4
+      APP_BUILD_NUMBER: 4
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,7 +37,7 @@ jobs:
       - name: Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version: '3.50.4'
           cache: true
 
       - name: Scaffold android folder
@@ -36,7 +45,7 @@ jobs:
           flutter create --platforms=android --org com.ahmedkhalef --project-name router_control /tmp/scaffold
           cp -r /tmp/scaffold/android .
 
-      - name: Patch manifest (internet + local http + label)
+      - name: Patch manifest (internet + local HTTP + label)
         run: |
           python3 - <<'PY'
           import re
@@ -44,6 +53,7 @@ jobs:
           s = open(p, encoding='utf-8').read()
           if 'android.permission.INTERNET' not in s:
               s = s.replace('<application', '<uses-permission android:name="android.permission.INTERNET"/>\n    <application', 1)
+          s = re.sub(r'android:usesCleartextTraffic="[^"]*"', '', s)
           if 'usesCleartextTraffic' not in s:
               s = s.replace('<application', '<application\n        android:usesCleartextTraffic="true"', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="تحكم الراوتر"', s, count=1)
@@ -54,31 +64,119 @@ jobs:
       - name: Dependencies
         run: flutter pub get
 
+      - name: Verify package version
+        run: |
+          grep -Fx "version: ${APP_VERSION}+${APP_BUILD_NUMBER}" pubspec.yaml
+
       - name: Analyze
-        continue-on-error: true
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos --fatal-warnings
+
+      - name: Tests
+        run: flutter test test_security.dart
 
       - name: Build APK (all devices)
         run: |
-          flutter build apk --release
+          flutter build apk --release --build-name="$APP_VERSION" --build-number="$APP_BUILD_NUMBER"
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/router-control-universal.apk
 
-      - name: Build APK (arm64 only, smaller)
+      - name: Build APK (arm64 only)
         run: |
-          flutter build apk --release --target-platform android-arm64
+          flutter build apk --release --build-name="$APP_VERSION" --build-number="$APP_BUILD_NUMBER" --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/router-control-arm64.apk
 
-      - name: Upload artifact
+      - name: Sign APKs with the fixed release key
+        shell: bash
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_RELEASE_KEYSTORE_BASE64:?Missing ANDROID_RELEASE_KEYSTORE_BASE64}"
+          : "${ANDROID_RELEASE_KEY_ALIAS:?Missing ANDROID_RELEASE_KEY_ALIAS}"
+          : "${ANDROID_RELEASE_KEYSTORE_PASSWORD:?Missing ANDROID_RELEASE_KEYSTORE_PASSWORD}"
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$sdk"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          apksigner="$build_tools/apksigner"
+          test -x "$apksigner"
+          keystore="$RUNNER_TEMP/router-control-release.p12"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          test -s "$keystore"
+          chmod 600 "$keystore"
+          for apk in build/app/outputs/flutter-apk/router-control-universal.apk build/app/outputs/flutter-apk/router-control-arm64.apk; do
+            test -f "$apk"
+            "$apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias "$ANDROID_RELEASE_KEY_ALIAS" --ks-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD --key-pass env:ANDROID_RELEASE_KEYSTORE_PASSWORD "$apk"
+          done
+
+      - name: Verify APK manifest, signatures, and hashes
+        id: verify_apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          aapt="$build_tools/aapt"
+          apksigner="$build_tools/apksigner"
+          test -x "$aapt"
+          test -x "$apksigner"
+          report=build/app/outputs/flutter-apk/verification.txt
+          : > "$report"
+          certificate_sha256=''
+          for apk in build/app/outputs/flutter-apk/router-control-universal.apk build/app/outputs/flutter-apk/router-control-arm64.apk; do
+            echo "APK: $(basename "$apk")" >> "$report"
+            sha256sum "$apk" >> "$report"
+            signature_report="$("$apksigner" verify --verbose --print-certs "$apk")"
+            printf '%s\n' "$signature_report" >> "$report"
+            cert_sha256="$(printf '%s\n' "$signature_report" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+            test -n "$cert_sha256"
+            printf 'Signing certificate SHA-256: %s\n' "$cert_sha256" | tee -a "$report"
+            if [[ -z "$certificate_sha256" ]]; then
+              certificate_sha256="$cert_sha256"
+            elif [[ "$certificate_sha256" != "$cert_sha256" ]]; then
+              echo 'Universal and arm64 APK signing certificates differ.' >&2
+              exit 1
+            fi
+            permissions="$("$aapt" dump permissions "$apk")"
+            printf '%s\n' "$permissions" >> "$report"
+            grep -Fq 'android.permission.INTERNET' <<< "$permissions"
+            if grep -Eq 'ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|NEARBY_WIFI_DEVICES|CAMERA|READ_CONTACTS|WRITE_CONTACTS|BLUETOOTH|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|POST_NOTIFICATIONS' <<< "$permissions"; then
+              echo "Unexpected Android permission found in $apk" >&2
+              exit 1
+            fi
+            manifest="$("$aapt" dump xmltree "$apk" AndroidManifest.xml)"
+            grep -Eq 'usesCleartextTraffic.*0xffffffff' <<< "$manifest"
+            grep -Fq 'تحكم الراوتر' <<< "$("$aapt" dump badging "$apk")"
+            printf '%s\n' "$manifest" | grep -E 'usesCleartextTraffic|targetSdkVersion|versionCode|versionName' >> "$report"
+            echo >> "$report"
+          done
+          echo "certificate_sha256=$certificate_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: router-control-apk
-          path: build/app/outputs/flutter-apk/*.apk
+          name: router-control-v${{ env.APP_VERSION }}-verified
+          path: |
+            build/app/outputs/flutter-apk/router-control-universal.apk
+            build/app/outputs/flutter-apk/router-control-arm64.apk
+            build/app/outputs/flutter-apk/verification.txt
 
-      - name: Publish release asset (manual only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Publish release assets (manual only)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.${{ github.run_number }}
-          name: v0.1.${{ github.run_number }}
-          body: بناء تلقائي من الكود.
-          files: build/app/outputs/flutter-apk/*.apk
+          tag_name: v0.1.4
+          name: v0.1.4
+          body: |
+            النسخة دي قراءة بس — مفيش كتابة إعدادات على الراوتر. جدول ١٢–٦ وحدود السرعة لسه مش موجودين.
+            باسورد الأدمن لا يُحفظ على الجهاز. الاتصال محدود برمجيًا إلى IPv4 خاص على HTTP/80 دون تحويلات.
+            تنبيه: السماح بـHTTP مفعّل على مستوى Android؛ الحماية من الوجهات الخارجية داخل التطبيق فقط، وهذا أضعف من تقييد Android حسب عنوان محدد.
+            تمت مراجعة الصلاحيات والتوقيع وSHA-256 ونسخة البناء في الملف verification.txt.
+            بصمة شهادة التوقيع SHA-256: ${{ steps.verify_apk.outputs.certificate_sha256 }}.
+          files: |
+            build/app/outputs/flutter-apk/router-control-universal.apk
+            build/app/outputs/flutter-apk/router-control-arm64.apk
+            build/app/outputs/flutter-apk/verification.txt
+          fail_on_unmatched_files: true
+          make_latest: true

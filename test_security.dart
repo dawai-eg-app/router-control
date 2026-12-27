@@ -57,7 +57,7 @@ void main() {
     final MockClient transport = MockClient((http.Request request) async {
       requests.add(request);
       final String tag = request.url.queryParameters['_tag'] ?? '';
-      if (request.url.path == '/') return http.Response('<root/>', 200);
+      if (request.url.path == '/' && tag.isEmpty) return http.Response('<root/>', 200);
       if (tag == 'login_token') return http.Response('<root>one-time-token</root>', 200);
       if (tag == 'login_entry') return http.Response('<root><IF_ERRORSTR>SUCC</IF_ERRORSTR></root>', 200);
       if (tag.startsWith('login_rsa') || tag == 'login_pubkey') return http.Response('<root>no</root>', 200);

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.5 release after all checks pass
+        description: Publish v0.1.6 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.5
-      APP_BUILD_NUMBER: 5
+      APP_VERSION: 0.1.6
+      APP_BUILD_NUMBER: 6
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,12 +166,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.5
-          name: v0.1.5
+          tag_name: v0.1.6
+          name: v0.1.6
           body: |
             جدولة الحجب: قاعدة لكل جهاز مختار من ١٢:٠٠ بالليل لـ٦:٠٠ الصبح كل يوم، مع استثناء صريح بالاسم.
             حد الرفع ١ ميجا لكل جهاز عن طريق QoS (Ingress LAN + Source MAC + Traffic Policing kbps).
-            حد التنزيل ٥ ميجا غير متاح على الفيرموير ده، والتطبيق يقول كده صريح ومبيدّعيش إنه مطبق.
+            حد التنزيل ٥ ميجا بيتكتب على اتجاه WAN بمطابقة عنوان الوجهة لو الصفحة بتعرض اتجاه WAN، وبيتأكد بالقراءة قبل ما يظهر كأي شيء مطبق؛ ولو مش متاح الشاشة تقول كده.
             كل كتابة بتتأكد بقراءة من الراوتر بعدها، وفيه تجربة على جهاز واحد قبل التعميم وزر رجوع يمسح كل اللي التطبيق كتبه.
             الكتابة مقفولة لحد ما أسماء الحقول تتأكد من الراوتر نفسه (قاعدة مرجعية واحدة).
             باسورد الأدمن لا يُحفظ على الجهاز. الاتصال محدود برمجيًا إلى IPv4 خاص على HTTP/80 دون تحويلات.

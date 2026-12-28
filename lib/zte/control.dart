@@ -431,6 +431,8 @@ class QosSchema {
     required this.idField,
     required this.macField,
     required this.policingRefField,
+    required this.ingressField,
+    required this.destIpField,
     required this.sample,
   });
 
@@ -439,6 +441,8 @@ class QosSchema {
   final String? idField;
   final String? macField;
   final String? policingRefField;
+  final String? ingressField;
+  final String? destIpField;
   final Map<String, String> sample;
 
   static String? _pick(Map<String, String> keys, List<String> exact, List<String> contains) {
@@ -478,6 +482,8 @@ class QosSchema {
       idField: _pick(m, <String>['id', 'index'], <String>['index']),
       macField: null,
       policingRefField: null,
+      ingressField: null,
+      destIpField: null,
       sample: m,
     );
   }
@@ -495,6 +501,8 @@ class QosSchema {
       idField: _pick(m, <String>['id', 'index'], <String>['index']),
       macField: mac,
       policingRefField: _pick(m, <String>['trafficpolicingruleindex', 'policingruleindex', 'policingindex'], <String>['policing']),
+      ingressField: _pick(m, <String>['ingress', 'direction', 'interface'], <String>['ingress']),
+      destIpField: _pick(m, <String>['destinationip', 'destip', 'destinationipaddress'], <String>['destip']),
       sample: m,
     );
   }
@@ -513,6 +521,8 @@ class QosStatus {
     this.classificationRows = const <Map<String, String>>[],
     this.policingSchema,
     this.classificationSchema,
+    this.wanIngressValue,
+    this.lanIngressValue,
   });
 
   final bool? switchOn;
@@ -526,8 +536,18 @@ class QosStatus {
   final QosSchema? policingSchema;
   final QosSchema? classificationSchema;
 
-  /// حد التنزيل لكل جهاز مش متاح على الفيرموير ده.
-  static const String downloadUnsupported = 'الراوتر مش بيدي حد تنزيل لكل جهاز.';
+  /// قيمة اتجاه WAN وLAN كما هي في قايمة الصفحة نفسها (مش تخمين).
+  final String? wanIngressValue;
+  final String? lanIngressValue;
+
+  /// حد التنزيل بيتطبق على الوجهة (IP) على اتجاه WAN، ومحتاج:
+  /// QoS شغال + قاعدة مرجعية + إن الصفحة نفسها تعرض اتجاه WAN.
+  bool get canWriteDownload =>
+      switchOn == true &&
+      policingSchema != null &&
+      classificationSchema != null &&
+      classificationSchema!.destIpField != null &&
+      wanIngressValue != null;
 
   bool get canWrite =>
       switchOn == true && policingSchema != null && classificationSchema != null;
@@ -601,8 +621,20 @@ class QosProbe {
         }
       } catch (_) {}
     }
+    String? wanValue;
+    String? lanValue;
+    if (classTag.isNotEmpty) {
+      try {
+        final String html = await client.menuView(view);
+        final Map<String, String> opts = ingressOptions(html);
+        wanValue = opts['WAN'];
+        lanValue = opts['LAN'];
+      } catch (_) {}
+    }
     return QosStatus(
       switchOn: switchOn,
+      wanIngressValue: wanValue,
+      lanIngressValue: lanValue,
       classifications: classes.length,
       policing: police.length,
       note: note,
@@ -701,6 +733,128 @@ class QosProbe {
       return WriteOutcome.asOk('القراءة أكدت حد الرفع $kbps كيلوبت على الجهاز.');
     }
     return WriteOutcome.asUnverified('القراءة مش بتأكد حد الرفع كامل على الجهاز. راجعه من صفحة QoS، والرجوع متاح.');
+  }
+
+  /// قايمة اتجاه الـIngress كما هي في صفحة الراوتر: بنقرا قيم WAN وLAN
+  /// من الـoptions نفسها، مش بنخمّنها.
+  static Map<String, String> ingressOptions(String html) {
+    final Map<String, String> out = <String, String>{};
+    final RegExp re = RegExp(
+      "<option[^>]*value=[\"']([^\"']*)[\"'][^>]*>([^<]*)</option>",
+      caseSensitive: false,
+    );
+    for (final RegExpMatch m in re.allMatches(html)) {
+      final String v = (m.group(1) ?? '').trim();
+      final String label = (m.group(2) ?? '').trim().toUpperCase();
+      if (v.isEmpty) continue;
+      if (label == 'WAN' || label.startsWith('WAN ')) out['WAN'] = v;
+      if (label == 'LAN' || label.startsWith('LAN ')) out['LAN'] = v;
+    }
+    return out;
+  }
+
+  /// حد التنزيل لكل جهاز: قاعدة Traffic Policing بالمعدل، وقاعدة Classification
+  /// على Ingress = WAN بمطابقة عنوان الوجهة (IP الجهاز). القراءة بعدها بتأكد.
+  /// لازم يكون للجهاز IP ثابت، لأن المطابقة بالـIP مش بالماك.
+  Future<WriteOutcome> applyDownloadLimit({
+    required QosStatus before,
+    required String ip,
+    required String mac,
+    required int kbps,
+  }) async {
+    final QosSchema? policing = before.policingSchema;
+    final QosSchema? classification = before.classificationSchema;
+    if (before.switchOn != true) {
+      return WriteOutcome.asBlocked('الـQoS مقفول على الراوتر. لازم يتفتح من صفحة الراوتر الأول.');
+    }
+    if (policing == null || classification == null) {
+      return WriteOutcome.asBlocked('مفيش قاعدة QoS مرجعية نتعلم منها أسماء الحقول، فمفيش كتابة.');
+    }
+    final String? destField = classification.destIpField;
+    final String? wan = before.wanIngressValue;
+    if (destField == null) {
+      return WriteOutcome.asBlocked('صفحة Classification مش فيها حقل عنوان وجهة، فمفيش مطابقة لكل جهاز.');
+    }
+    if (wan == null) {
+      return WriteOutcome.asBlocked('صفحة الراوتر مش بتعرض اتجاه WAN في الـIngress، فحد التنزيل مش قابل للكتابة.');
+    }
+    if (ip.trim().isEmpty) {
+      return WriteOutcome.asBlocked('مفيش عنوان IP للجهاز ده في القراءة، فمفيش مطابقة وجهة.');
+    }
+
+    final String suffix = mac.replaceAll(':', '').toLowerCase();
+    final String tail = suffix.length >= 4 ? suffix.substring(suffix.length - 4) : suffix;
+    final String policeName = '${appRulePrefix}dlrate-$tail';
+    final String className = '${appRulePrefix}dl-$tail';
+
+    final Map<String, String> pParams = Map<String, String>.from(policing.sample);
+    if (policing.idField != null) pParams.remove(policing.idField);
+    pParams[policing.nameField] = policeName;
+    if (policing.rateField != null) pParams[policing.rateField!] = kbps.toString();
+    try {
+      final String r1 = await client.menuWrite(tag: before.policingTag, params: pParams);
+      if (!ZteClient.responseOk(r1)) {
+        return WriteOutcome.asError('الراوتر رفض قاعدة معدل التنزيل. مفيش تغيير.');
+      }
+    } catch (_) {
+      return WriteOutcome.asError('طلب قاعدة معدل التنزيل مشي وصل.');
+    }
+
+    final QosStatus afterPolice = await read();
+    Map<String, String>? created;
+    for (final Map<String, String> row in afterPolice.policingRows) {
+      if ((row[policing.nameField] ?? '') == policeName) {
+        created = row;
+        break;
+      }
+    }
+    if (created == null) {
+      return WriteOutcome.asUnverified('الراوتر قبل قاعدة المعدل، لكن القراءة مش لاقياها. متعتمدش عليها.');
+    }
+
+    final Map<String, String> cParams = Map<String, String>.from(classification.sample);
+    if (classification.idField != null) cParams.remove(classification.idField);
+    cParams[classification.nameField] = className;
+    cParams[destField] = ip.trim();
+    final String? ingressField = classification.ingressField;
+    if (ingressField != null) cParams[ingressField] = wan;
+    if (classification.policingRefField != null && policing.idField != null) {
+      final String ref = (created[policing.idField!] ?? '').trim();
+      if (ref.isNotEmpty) cParams[classification.policingRefField!] = ref;
+    }
+
+    try {
+      final String r2 = await client.menuWrite(tag: before.classificationTag, params: cParams);
+      if (!ZteClient.responseOk(r2)) {
+        return WriteOutcome.asUnverified(
+          'قاعدة المعدل اتكتبت، لكن قاعدة التطبيق على الوجهة اترفضت. حد التنزيل مش مطبق، والرجوع متاح.',
+        );
+      }
+    } catch (_) {
+      return WriteOutcome.asUnverified(
+        'قاعدة المعدل اتكتبت، لكن طلب التطبيق على الوجهة مشي وصل. حد التنزيل مش مطبق، والرجوع متاح.',
+      );
+    }
+
+    final QosStatus after = await read();
+    bool rateOk = false;
+    for (final Map<String, String> row in after.policingRows) {
+      if ((row[policing.nameField] ?? '') != policeName) continue;
+      final int? v = int.tryParse((row[policing.rateField ?? ''] ?? '').trim());
+      if (v == kbps) rateOk = true;
+    }
+    bool classOk = false;
+    for (final Map<String, String> row in after.classificationRows) {
+      if ((row[classification.nameField] ?? '') != className) continue;
+      final String d = (row[destField] ?? '').trim();
+      if (d == ip.trim()) classOk = true;
+    }
+    if (rateOk && classOk) {
+      return WriteOutcome.asOk('القراءة أكدت حد تنزيل $kbps كيلوبت على الوجهة $ip.');
+    }
+    return WriteOutcome.asUnverified(
+      'القراءة مش بتأكد حد التنزيل على الوجهة. راجعه من صفحة QoS، والرجوع متاح.',
+    );
   }
 
   /// بتمسح قواعد التطبيق من QoS، وبتتأكد بالقراءة.

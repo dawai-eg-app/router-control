@@ -38,6 +38,7 @@ class _ControlScreenState extends State<ControlScreen> {
 
   static const TimeWindow _window = TimeWindow.midnightToSix;
   static const int _uploadKbps = 1024;
+  static const int _downloadKbps = 5120;
 
   @override
   void initState() {
@@ -291,11 +292,30 @@ class _ControlScreenState extends State<ControlScreen> {
             Row(
               children: <Widget>[
                 const Expanded(child: Text('التنزيل: ٥ ميجا لكل جهاز')),
-                Text('مش متاح', style: TextStyle(color: theme.colorScheme.error)),
+                Text(
+                  qos != null && qos.canWriteDownload ? 'متاح' : 'مش متاح',
+                  style: TextStyle(
+                    color: qos != null && qos.canWriteDownload
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.error,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 4),
-            const Text('الراوتر مش بيدي حد تنزيل لكل جهاز. مفيش رقم تنزيل بيتطبق.'),
+            Text(
+              qos != null && qos.canWriteDownload
+                  ? 'بيتكتب على اتجاه WAN بمطابقة عنوان الوجهة، وبيتأكد بالقراءة. محتاج IP ثابت للجهاز (حجز DHCP)، لأن المطابقة بالـIP مش بالماك.'
+                  : 'صفحة الراوتر مش بتعرض اتجاه WAN في الـIngress، أو مفيش قاعدة مرجعية، فمفيش رقم تنزيل بيتطبق.',
+            ),
+            if (qos != null && qos.canWriteDownload) ...<Widget>[
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _applyDownloadLimit,
+                icon: const Icon(Icons.download),
+                label: const Text('طبّق حد التنزيل ٥ ميجا على الأجهزة المختارة'),
+              ),
+            ],
             const Divider(height: 20),
             Row(
               children: <Widget>[
@@ -630,6 +650,89 @@ class _ControlScreenState extends State<ControlScreen> {
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: const Text('نتيجة حد الرفع'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              ...lines.map((String l) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(l),
+                  )),
+              if (stopped)
+                const Text('وقفنا عند أول جهاز مش مؤكد. راجع صفحة QoS قبل أي محاولة تانية.'),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        ],
+      ),
+    );
+    await _load();
+  }
+
+  Future<void> _applyDownloadLimit() async {
+    final QosStatus? qos = _qos;
+    if (qos == null || !qos.canWriteDownload) {
+      await _message(
+        'حد التنزيل محتاج الـQoS شغال، وقاعدة مرجعية، وإن صفحة الراوتر تعرض اتجاه WAN في الـIngress. '
+        'افتح QoS من صفحة الراوتر واعمل قاعدة Classification وقاعدة Policing واحدة، وبعدها اضغط إعادة القراءة.',
+      );
+      return;
+    }
+    final List<RouterDevice> targets =
+        _targets.where((RouterDevice d) => d.ip.trim().isNotEmpty).toList();
+    if (targets.isEmpty) {
+      await _message('مفيش جهاز مختار عنده عنوان IP نقراه، فمفيش مطابقة وجهة.');
+      return;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('حد التنزيل'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('هيتكتب حد تنزيل $_downloadKbps كيلوبت (٥ ميجا) على الوجهة دي:'),
+              ...targets.map((RouterDevice d) => Text('· ${d.name} — ${d.ip}')),
+              const SizedBox(height: 8),
+              const Text('المطابقة بالـIP: لو الراوتر وزّع IP تاني للجهاز بعد كده، القاعدة تبقى على العنوان القديم.'),
+              const Text('لو جهاز واحد طلع مش مؤكد، هنوقف ومش هنكمّل على الباقي.'),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اكتب')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    final List<String> lines = <String>[];
+    bool stopped = false;
+    for (final RouterDevice d in targets) {
+      final WriteOutcome out = await QosProbe(widget.client).applyDownloadLimit(
+        before: qos,
+        ip: d.ip,
+        mac: d.mac,
+        kbps: _downloadKbps,
+      );
+      lines.add('${d.name}: ${out.message}');
+      if (!out.isOk) {
+        stopped = true;
+        break;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('نتيجة حد التنزيل'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

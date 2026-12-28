@@ -12,10 +12,10 @@ class WriteOutcome {
 
   bool get isOk => status == WriteStatus.ok;
 
-  static WriteOutcome blocked(String message) => WriteOutcome(WriteStatus.blocked, message);
-  static WriteOutcome ok(String message) => WriteOutcome(WriteStatus.ok, message);
-  static WriteOutcome unverified(String message) => WriteOutcome(WriteStatus.unverified, message);
-  static WriteOutcome error(String message) => WriteOutcome(WriteStatus.error, message);
+  static WriteOutcome asBlocked(String message) => WriteOutcome(WriteStatus.blocked, message);
+  static WriteOutcome asOk(String message) => WriteOutcome(WriteStatus.ok, message);
+  static WriteOutcome asUnverified(String message) => WriteOutcome(WriteStatus.unverified, message);
+  static WriteOutcome asError(String message) => WriteOutcome(WriteStatus.error, message);
 }
 
 /// كل قاعدة بيكتبها التطبيق بتاخد الاسم ده، عشان الرجوع يلاقيها بسهولة.
@@ -117,6 +117,8 @@ class ParentalSchema {
   final String? actionField;
   final String? idField;
   final List<String> fieldNames;
+
+  bool get canCopy => macField.isNotEmpty && startField != null && endField != null;
 
   static ParentalSchema? learn(List<Map<String, String>> rows) {
     if (rows.isEmpty) return null;
@@ -321,7 +323,7 @@ class ParentalControl {
   }) async {
     final ParentalSchema? schema = before.schema;
     if (schema == null || !schema.canCopy) {
-      return WriteOutcome.blocked('مفيش أسماء حقول مؤكدة من الراوتر، فمفيش كتابة.');
+      return WriteOutcome.asBlocked('مفيش أسماء حقول مؤكدة من الراوتر، فمفيش كتابة.');
     }
     final Map<String, String>? params = schema.copyFor(
       template: template.raw,
@@ -330,11 +332,11 @@ class ParentalControl {
       newName: name,
     );
     if (params == null) {
-      return WriteOutcome.blocked('مش قادرين ننسخ القاعدة بأمان للجهاز ده.');
+      return WriteOutcome.asBlocked('مش قادرين ننسخ القاعدة بأمان للجهاز ده.');
     }
     final String action = await _actionFor('Add');
     if (action.isEmpty) {
-      return WriteOutcome.blocked('مش لاقيينين اسم أمر الإضافة في صفحة الراوتر، فمفيش كتابة.');
+      return WriteOutcome.asBlocked('مش لاقيينين اسم أمر الإضافة في صفحة الراوتر، فمفيش كتابة.');
     }
     params['IF_ACTION'] = action;
     try {
@@ -344,20 +346,20 @@ class ParentalControl {
         params: params,
       );
       if (!ZteClient.responseOk(response)) {
-        return WriteOutcome.error('الراوتر رفض الطلب. مفيش تغيير.');
+        return WriteOutcome.asError('الراوتر رفض الطلب. مفيش تغيير.');
       }
     } catch (e) {
-      return WriteOutcome.error('الطلب مشي وصل. مفيش تغيير مؤكد.');
+      return WriteOutcome.asError('الطلب مشي وصل. مفيش تغيير مؤكد.');
     }
     final ParentalRead after = await read();
     for (final ParentalRule r in after.rules) {
       if (r.mac.toLowerCase() != mac.trim().toLowerCase()) continue;
       if (r.startMin == template.startMin && r.endMin == template.endMin && r.enabled) {
-        return WriteOutcome.ok('القراءة أكدت القاعدة على الجهاز: ${r.windowText}.');
+        return WriteOutcome.asOk('القراءة أكدت القاعدة على الجهاز: ${r.windowText}.');
       }
-      return WriteOutcome.unverified('القاعدة ظهرت بس بجدول مختلف (${r.windowText}). راجعها من صفحة الراوتر.');
+      return WriteOutcome.asUnverified('القاعدة ظهرت بس بجدول مختلف (${r.windowText}). راجعها من صفحة الراوتر.');
     }
-    return WriteOutcome.unverified(
+    return WriteOutcome.asUnverified(
       'الراوتر قبل الطلب، لكن القراءة مش لاقية قاعدة للجهاز ده. متعتمدش عليها، وراجع صفحة الرقابة الأبوية.',
     );
   }
@@ -365,15 +367,15 @@ class ParentalControl {
   /// بتمسح قاعدة كتبها التطبيق، وبتتأكد بالقراءة إنها اختفت.
   Future<WriteOutcome> removeRule(ParentalRead read, ParentalRule rule) async {
     final ParentalSchema? schema = read.schema;
-    if (schema == null) return WriteOutcome.blocked('مفيش أسماء حقول مؤكدة، فمفيش مسح.');
+    if (schema == null) return WriteOutcome.asBlocked('مفيش أسماء حقول مؤكدة، فمفيش مسح.');
     final String? idField = schema.idField;
     if (idField == null) {
-      return WriteOutcome.blocked('مش عارفين رقم القاعدة على الراوتر، فمفيش مسح من التطبيق. امسحها من صفحة الراوتر.');
+      return WriteOutcome.asBlocked('مش عارفين رقم القاعدة على الراوتر، فمفيش مسح من التطبيق. امسحها من صفحة الراوتر.');
     }
     final String id = (rule.raw[idField] ?? '').trim();
-    if (id.isEmpty) return WriteOutcome.blocked('رقم القاعدة مش موجود في القراءة، فمفيش مسح.');
+    if (id.isEmpty) return WriteOutcome.asBlocked('رقم القاعدة مش موجود في القراءة، فمفيش مسح.');
     final String action = await _actionFor('Delete');
-    if (action.isEmpty) return WriteOutcome.blocked('مش لاقيينين اسم أمر المسح في صفحة الراوتر.');
+    if (action.isEmpty) return WriteOutcome.asBlocked('مش لاقيينين اسم أمر المسح في صفحة الراوتر.');
     final Map<String, String> params = <String, String>{
       'IF_ACTION': action,
       idField: id,
@@ -385,17 +387,17 @@ class ParentalControl {
         instId: read.instUsed,
         params: params,
       );
-      if (!ZteClient.responseOk(response)) return WriteOutcome.error('الراوتر رفض المسح.');
+      if (!ZteClient.responseOk(response)) return WriteOutcome.asError('الراوتر رفض المسح.');
     } catch (_) {
-      return WriteOutcome.error('طلب المسح مشي وصل.');
+      return WriteOutcome.asError('طلب المسح مشي وصل.');
     }
     final ParentalRead after = await read();
     for (final ParentalRule r in after.rules) {
       if (r.mac.toLowerCase() == rule.mac.toLowerCase() && r.name == rule.name) {
-        return WriteOutcome.unverified('القاعدة لسه موجودة بعد المسح. امسحها من صفحة الراوتر.');
+        return WriteOutcome.asUnverified('القاعدة لسه موجودة بعد المسح. امسحها من صفحة الراوتر.');
       }
     }
-    return WriteOutcome.ok('القراءة أكدت إن القاعدة اتشالت.');
+    return WriteOutcome.asOk('القراءة أكدت إن القاعدة اتشالت.');
   }
 
   Future<String> _actionFor(String preferred) async {
@@ -623,10 +625,10 @@ class QosProbe {
     final QosSchema? policing = before.policingSchema;
     final QosSchema? classification = before.classificationSchema;
     if (before.switchOn != true) {
-      return WriteOutcome.blocked('الـQoS مقفول على الراوتر. لازم يتفتح من صفحة الراوتر الأول.');
+      return WriteOutcome.asBlocked('الـQoS مقفول على الراوتر. لازم يتفتح من صفحة الراوتر الأول.');
     }
     if (policing == null || classification == null) {
-      return WriteOutcome.blocked(
+      return WriteOutcome.asBlocked(
         'مفيش قاعدة QoS مرجعية على الراوتر نتعلم منها أسماء الحقول، فمفيش كتابة.',
       );
     }
@@ -642,10 +644,10 @@ class QosProbe {
     try {
       final String r1 = await client.menuWrite(tag: before.policingTag, params: pParams);
       if (!ZteClient.responseOk(r1)) {
-        return WriteOutcome.error('الراوتر رفض قاعدة السرعة. مفيش تغيير.');
+        return WriteOutcome.asError('الراوتر رفض قاعدة السرعة. مفيش تغيير.');
       }
     } catch (_) {
-      return WriteOutcome.error('طلب قاعدة السرعة مشي وصل.');
+      return WriteOutcome.asError('طلب قاعدة السرعة مشي وصل.');
     }
 
     final QosStatus afterPolice = await read();
@@ -657,7 +659,7 @@ class QosProbe {
       }
     }
     if (created == null) {
-      return WriteOutcome.unverified('الراوتر قبل قاعدة السرعة، لكن القراءة مش لاقياها. متعتمدش عليها.');
+      return WriteOutcome.asUnverified('الراوتر قبل قاعدة السرعة، لكن القراءة مش لاقياها. متعتمدش عليها.');
     }
 
     final Map<String, String> cParams = Map<String, String>.from(classification.sample);
@@ -672,12 +674,12 @@ class QosProbe {
     try {
       final String r2 = await client.menuWrite(tag: before.classificationTag, params: cParams);
       if (!ZteClient.responseOk(r2)) {
-        return WriteOutcome.unverified(
+        return WriteOutcome.asUnverified(
           'قاعدة السرعة اتكتبت، لكن قاعدة التطبيق على الجهاز اترفضت. حد الرفع مش مطبق، والرجوع متاح.',
         );
       }
     } catch (_) {
-      return WriteOutcome.unverified(
+      return WriteOutcome.asUnverified(
         'قاعدة السرعة اتكتبت، لكن طلب التطبيق على الجهاز مشي وصل. حد الرفع مش مطبق، والرجوع متاح.',
       );
     }
@@ -696,9 +698,9 @@ class QosProbe {
       if (m == mac.toLowerCase()) classOk = true;
     }
     if (rateOk && classOk) {
-      return WriteOutcome.ok('القراءة أكدت حد الرفع $kbps كيلوبت على الجهاز.');
+      return WriteOutcome.asOk('القراءة أكدت حد الرفع $kbps كيلوبت على الجهاز.');
     }
-    return WriteOutcome.unverified('القراءة مش بتأكد حد الرفع كامل على الجهاز. راجعه من صفحة QoS، والرجوع متاح.');
+    return WriteOutcome.asUnverified('القراءة مش بتأكد حد الرفع كامل على الجهاز. راجعه من صفحة QoS، والرجوع متاح.');
   }
 
   /// بتمسح قواعد التطبيق من QoS، وبتتأكد بالقراءة.
@@ -733,9 +735,9 @@ class QosProbe {
     final QosStatus after = await read();
     final int left = after.appPolicing.length + after.appClassifications.length;
     if (left == 0 && removed > 0) {
-      return WriteOutcome.ok('القراءة أكدت إن قواعد التطبيق اتشالت من QoS.');
+      return WriteOutcome.asOk('القراءة أكدت إن قواعد التطبيق اتشالت من QoS.');
     }
-    if (removed == 0) return WriteOutcome.blocked('مفيش قواعد للتطبيق على QoS.');
-    return WriteOutcome.unverified('فيه $left قاعدة لسه موجودة. امسحها من صفحة QoS.');
+    if (removed == 0) return WriteOutcome.asBlocked('مفيش قواعد للتطبيق على QoS.');
+    return WriteOutcome.asUnverified('فيه $left قاعدة لسه موجودة. امسحها من صفحة QoS.');
   }
 }

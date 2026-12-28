@@ -104,11 +104,25 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   List<RouterDevice> get _filtered {
-    if (_filter == 'الكل') return _devices;
+    final List<RouterDevice> base = _sorted;
+    if (_filter == 'الكل') return base;
     if (_filter == 'من غير اسم') {
       return _devices.where((RouterDevice d) => d.name == d.mac || d.name == 'جهاز من غير اسم').toList();
     }
-    return _devices.where((RouterDevice d) => d.band.contains(_filter)).toList();
+    return base.where((RouterDevice d) => d.band.contains(_filter)).toList();
+  }
+
+  /// الأكثر استهلاكًا الأول لما الراوتر بيقول بايتات لكل جهاز.
+  List<RouterDevice> get _sorted {
+    final bool any = _devices.any((RouterDevice d) => d.hasTraffic);
+    if (!any) return _devices;
+    final List<RouterDevice> copy = List<RouterDevice>.from(_devices);
+    copy.sort((RouterDevice a, RouterDevice b) {
+      final int av = (a.rxBytes ?? 0) + (a.txBytes ?? 0);
+      final int bv = (b.rxBytes ?? 0) + (b.txBytes ?? 0);
+      return bv.compareTo(av);
+    });
+    return copy;
   }
 
   @override
@@ -150,7 +164,7 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(icon: Icon(Icons.devices), label: 'الأجهزة'),
           NavigationDestination(icon: Icon(Icons.tune), label: 'التحكم'),
           NavigationDestination(icon: Icon(Icons.wifi), label: 'الشبكات'),
-          NavigationDestination(icon: Icon(Icons.speed), label: 'الخط'),
+          NavigationDestination(icon: Icon(Icons.speed), label: 'السرعة'),
           NavigationDestination(icon: Icon(Icons.more_horiz), label: 'المزيد'),
         ],
       ),
@@ -396,8 +410,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _lineTab(ThemeData theme) {
     if (_line.isEmpty) {
-      return _errorBox(theme, 'مش قادرين نقرا أرقام الخط من الراوتر. جرّب تحديث، ولو فضلت فاضية ابعتلنا صورة من شاشة «فحص الراوتر».');
+      return _errorBox(
+        theme,
+        'مش قادرين نقرا أرقام الخط من الراوتر. جرّب تحديث، ولو فضلت فاضية ابعتلنا صورة من شاشة «فحص الراوتر».',
+      );
     }
+    final double? down = _lineValue(<String>['DownstreamRate', 'DownCurrRate']);
+    final double? up = _lineValue(<String>['UpstreamRate', 'UpCurrRate']);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: <Widget>[
@@ -407,7 +426,50 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text('أرقام الخط', style: theme.textTheme.titleMedium),
+                Text('سرعة الخط', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text(
+                  'الأرقام دي سرعة التزامن اللي الراوتر شايفها على الخط، مش قياس تحميل فعلي.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                _gauge(theme, 'التنزيل', down, const Color(0xFF0B6B4F)),
+                const SizedBox(height: 12),
+                _gauge(theme, 'الرفع', up, const Color(0xFF1B5E9C)),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('قياس السرعة (ping وتحميل ورفع)', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 6),
+                const Text(
+                  'مش متاح في التطبيق. قياس التحميل والرفع الحقيقي وping الإنترنت محتاجين سيرفر برّه الشبكة، '
+                  'والتطبيق مش بيكلم أي سيرفر خارجي.',
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'اللي متاح: أرقام الخط من الراوتر فوق، وأرقام الخط الكاملة تحت.',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('أرقام الخط كاملة', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
                 ..._line.map((KeyValue kv) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -429,6 +491,48 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ],
     );
+  }
+
+  Widget _gauge(ThemeData theme, String label, double? kbps, Color color) {
+    final bool known = kbps != null && kbps > 0;
+    final double mbps = known ? kbps / 1000 : 0;
+    final double frac = known ? (mbps / 100).clamp(0.0, 1.0).toDouble() : 0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: Text(label, style: theme.textTheme.bodyLarge)),
+            Text(
+              known ? '${mbps.toStringAsFixed(1)} ميجا' : 'مش مقروء',
+              style: theme.textTheme.titleMedium,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: frac,
+            minHeight: 10,
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// أول رقم في قيمة من الراوتر (زي "20610 kbps" أو "10.9 dB").
+  double? _lineValue(List<String> keys) {
+    for (final String k in keys) {
+      for (final KeyValue kv in _line) {
+        if (kv.key.toLowerCase() != k.toLowerCase()) continue;
+        final RegExpMatch? m = RegExp(r'\d+(?:\.\d+)?').firstMatch(kv.value);
+        if (m != null) return double.tryParse(m.group(0)!);
+      }
+    }
+    return null;
   }
 
   Future<void> _blockDevice(RouterDevice d) async {
@@ -488,11 +592,19 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     int rx = 0;
     int tx = 0;
+    RouterDevice top = withTraffic.first;
+    int topBytes = -1;
     for (final RouterDevice d in withTraffic) {
       rx += d.rxBytes ?? 0;
       tx += d.txBytes ?? 0;
+      final int total = (d.rxBytes ?? 0) + (d.txBytes ?? 0);
+      if (total > topBytes) {
+        topBytes = total;
+        top = d;
+      }
     }
-    return 'إجمالي الشبكة: تحميل ${formatBytes(rx)} · رفع ${formatBytes(tx)}';
+    return 'إجمالي الشبكة: تحميل ${formatBytes(rx)} · رفع ${formatBytes(tx)}'
+        '\nالأكثر استهلاكًا: ${top.name} (${formatBytes(topBytes)})';
   }
 
   String _lineLabel(String key) {

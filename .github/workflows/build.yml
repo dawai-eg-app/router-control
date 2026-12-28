@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.6 release after all checks pass
+        description: Publish v0.1.7 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.6
-      APP_BUILD_NUMBER: 6
+      APP_VERSION: 0.1.7
+      APP_BUILD_NUMBER: 7
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,9 +166,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.6
-          name: v0.1.6
+          tag_name: v0.1.7
+          name: v0.1.7
           body: |
+            لوحة السرعة: مؤشرات لسرعة التزامن اللي الراوتر شايفها، مع توضيح إنها مش قياس تحميل فعلي، وإن قياس التحميل والرفع وping الإنترنت مش متاح لأن التطبيق مش بيكلم أي سيرفر خارجي.
+            شاشة الأجهزة: ترتيب الأكثر استهلاكًا الأول لما الراوتر بيقول بايتات لكل جهاز، وإجمالي الشبكة وأعلى جهاز.
             جدولة الحجب: قاعدة لكل جهاز مختار من ١٢:٠٠ بالليل لـ٦:٠٠ الصبح كل يوم، مع استثناء صريح بالاسم.
             حد الرفع ١ ميجا لكل جهاز عن طريق QoS (Ingress LAN + Source MAC + Traffic Policing kbps).
             حد التنزيل ٥ ميجا بيتكتب على اتجاه WAN بمطابقة عنوان الوجهة لو الصفحة بتعرض اتجاه WAN، وبيتأكد بالقراءة قبل ما يظهر كأي شيء مطبق؛ ولو مش متاح الشاشة تقول كده.

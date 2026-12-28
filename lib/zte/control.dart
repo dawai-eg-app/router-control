@@ -365,8 +365,8 @@ class ParentalControl {
   }
 
   /// بتمسح قاعدة كتبها التطبيق، وبتتأكد بالقراءة إنها اختفت.
-  Future<WriteOutcome> removeRule(ParentalRead read, ParentalRule rule) async {
-    final ParentalSchema? schema = read.schema;
+  Future<WriteOutcome> removeRule(ParentalRead state, ParentalRule rule) async {
+    final ParentalSchema? schema = state.schema;
     if (schema == null) return WriteOutcome.asBlocked('مفيش أسماء حقول مؤكدة، فمفيش مسح.');
     final String? idField = schema.idField;
     if (idField == null) {
@@ -383,8 +383,8 @@ class ParentalControl {
     };
     try {
       final String response = await client.menuWrite(
-        tag: read.tagUsed,
-        instId: read.instUsed,
+        tag: state.tagUsed,
+        instId: state.instUsed,
         params: params,
       );
       if (!ZteClient.responseOk(response)) return WriteOutcome.asError('الراوتر رفض المسح.');

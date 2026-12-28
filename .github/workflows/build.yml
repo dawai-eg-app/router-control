@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.4 release after all checks pass
+        description: Publish v0.1.5 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.4
-      APP_BUILD_NUMBER: 4
+      APP_VERSION: 0.1.5
+      APP_BUILD_NUMBER: 5
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,10 +166,14 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.4
-          name: v0.1.4
+          tag_name: v0.1.5
+          name: v0.1.5
           body: |
-            النسخة دي قراءة بس — مفيش كتابة إعدادات على الراوتر. جدول ١٢–٦ وحدود السرعة لسه مش موجودين.
+            جدولة الحجب: قاعدة لكل جهاز مختار من ١٢:٠٠ بالليل لـ٦:٠٠ الصبح كل يوم، مع استثناء صريح بالاسم.
+            حد الرفع ١ ميجا لكل جهاز عن طريق QoS (Ingress LAN + Source MAC + Traffic Policing kbps).
+            حد التنزيل ٥ ميجا غير متاح على الفيرموير ده، والتطبيق يقول كده صريح ومبيدّعيش إنه مطبق.
+            كل كتابة بتتأكد بقراءة من الراوتر بعدها، وفيه تجربة على جهاز واحد قبل التعميم وزر رجوع يمسح كل اللي التطبيق كتبه.
+            الكتابة مقفولة لحد ما أسماء الحقول تتأكد من الراوتر نفسه (قاعدة مرجعية واحدة).
             باسورد الأدمن لا يُحفظ على الجهاز. الاتصال محدود برمجيًا إلى IPv4 خاص على HTTP/80 دون تحويلات.
             تنبيه: السماح بـHTTP مفعّل على مستوى Android؛ الحماية من الوجهات الخارجية داخل التطبيق فقط، وهذا أضعف من تقييد Android حسب عنوان محدد.
             تمت مراجعة الصلاحيات والتوقيع وSHA-256 ونسخة البناء في الملف verification.txt.

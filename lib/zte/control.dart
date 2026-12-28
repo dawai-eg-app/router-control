@@ -1,5 +1,26 @@
 import 'zte_client.dart';
 
+/// نتيجة أي محاولة كتابة على الراوتر.
+/// مفيش "نجاح" غير لما القراءة بعد الكتابة تأكد إن التغيير موجود.
+enum WriteStatus { ok, blocked, unverified, error }
+
+class WriteOutcome {
+  const WriteOutcome(this.status, this.message);
+
+  final WriteStatus status;
+  final String message;
+
+  bool get isOk => status == WriteStatus.ok;
+
+  static WriteOutcome blocked(String message) => WriteOutcome(WriteStatus.blocked, message);
+  static WriteOutcome ok(String message) => WriteOutcome(WriteStatus.ok, message);
+  static WriteOutcome unverified(String message) => WriteOutcome(WriteStatus.unverified, message);
+  static WriteOutcome error(String message) => WriteOutcome(WriteStatus.error, message);
+}
+
+/// كل قاعدة بيكتبها التطبيق بتاخد الاسم ده، عشان الرجوع يلاقيها بسهولة.
+const String appRulePrefix = 'AK-';
+
 /// نافذة زمنية في اليوم، بالدقايق من نص الليل.
 class TimeWindow {
   const TimeWindow(this.startMin, this.endMin);
@@ -164,7 +185,43 @@ class ParentalSchema {
     );
   }
 
-
+  /// بنبني حقول قاعدة جديدة من نسخة قاعدة موجودة، وبنغيّر بس اللي بيعرّف الجهاز.
+  /// لو أي حقل لسه بيشاور على الجهاز القديم، بنرجع null بدل ما نكتب قاعدة
+  /// ممكن تتحط على الجهاز الغلط.
+  Map<String, String>? copyFor({
+    required Map<String, String> template,
+    required String templateMac,
+    required String newMac,
+    required String newName,
+  }) {
+    final Map<String, String> out = Map<String, String>.from(template);
+    final String oldMac = templateMac.trim().toLowerCase();
+    final String target = newMac.trim();
+    if (idField != null) out.remove(idField);
+    for (final String key in out.keys.toList()) {
+      final String val = (out[key] ?? '').trim().toLowerCase();
+      if (oldMac.isNotEmpty && val == oldMac) out[key] = target;
+    }
+    if (nameField != null) out[nameField!] = newName;
+    final String? ident = identityField;
+    if (ident != null && ident != nameField) {
+      final String identVal = (out[ident] ?? '').trim().toLowerCase();
+      if (identVal == oldMac || identVal.isEmpty) out[ident] = target;
+    }
+    out[macField] = target;
+    for (final MapEntry<String, String> e in out.entries) {
+      if (oldMac.isNotEmpty && e.value.trim().toLowerCase() == oldMac) return null;
+    }
+    bool hasTarget = false;
+    for (final String v in out.values) {
+      if (v.trim().toLowerCase() == target.toLowerCase()) {
+        hasTarget = true;
+        break;
+      }
+    }
+    if (!hasTarget) return null;
+    return out;
+  }
 }
 
 /// حالة قراءة صفحة الرقابة الأبوية.
@@ -183,7 +240,7 @@ class ParentalRead {
   final String instUsed;
   final String? error;
 
-  bool get canWrite => false;
+  bool get canWrite => schema != null && schema!.canCopy;
 }
 
 /// قراءة الرقابة الأبوية فقط. لا توجد عمليات كتابة في v0.1.4.
@@ -248,20 +305,240 @@ class ParentalControl {
     return null;
   }
 
+  /// القواعد اللي التطبيق نفسه كتبها (باسمه)، عشان الرجوع يمسحها لوحده.
+  static List<ParentalRule> appRules(ParentalRead read) {
+    return read.rules
+        .where((ParentalRule r) => r.name.startsWith(appRulePrefix))
+        .toList();
+  }
 
+  /// بتضيف قاعدة لجهاز واحد، وبعدها بتقرا تاني وتتأكد.
+  Future<WriteOutcome> addRule({
+    required ParentalRead before,
+    required ParentalRule template,
+    required String mac,
+    required String name,
+  }) async {
+    final ParentalSchema? schema = before.schema;
+    if (schema == null || !schema.canCopy) {
+      return WriteOutcome.blocked('مفيش أسماء حقول مؤكدة من الراوتر، فمفيش كتابة.');
+    }
+    final Map<String, String>? params = schema.copyFor(
+      template: template.raw,
+      templateMac: template.mac,
+      newMac: mac,
+      newName: name,
+    );
+    if (params == null) {
+      return WriteOutcome.blocked('مش قادرين ننسخ القاعدة بأمان للجهاز ده.');
+    }
+    final String action = await _actionFor('Add');
+    if (action.isEmpty) {
+      return WriteOutcome.blocked('مش لاقيينين اسم أمر الإضافة في صفحة الراوتر، فمفيش كتابة.');
+    }
+    params['IF_ACTION'] = action;
+    try {
+      final String response = await client.menuWrite(
+        tag: before.tagUsed,
+        instId: before.instUsed,
+        params: params,
+      );
+      if (!ZteClient.responseOk(response)) {
+        return WriteOutcome.error('الراوتر رفض الطلب. مفيش تغيير.');
+      }
+    } catch (e) {
+      return WriteOutcome.error('الطلب مشي وصل. مفيش تغيير مؤكد.');
+    }
+    final ParentalRead after = await read();
+    for (final ParentalRule r in after.rules) {
+      if (r.mac.toLowerCase() != mac.trim().toLowerCase()) continue;
+      if (r.startMin == template.startMin && r.endMin == template.endMin && r.enabled) {
+        return WriteOutcome.ok('القراءة أكدت القاعدة على الجهاز: ${r.windowText}.');
+      }
+      return WriteOutcome.unverified('القاعدة ظهرت بس بجدول مختلف (${r.windowText}). راجعها من صفحة الراوتر.');
+    }
+    return WriteOutcome.unverified(
+      'الراوتر قبل الطلب، لكن القراءة مش لاقية قاعدة للجهاز ده. متعتمدش عليها، وراجع صفحة الرقابة الأبوية.',
+    );
+  }
+
+  /// بتمسح قاعدة كتبها التطبيق، وبتتأكد بالقراءة إنها اختفت.
+  Future<WriteOutcome> removeRule(ParentalRead read, ParentalRule rule) async {
+    final ParentalSchema? schema = read.schema;
+    if (schema == null) return WriteOutcome.blocked('مفيش أسماء حقول مؤكدة، فمفيش مسح.');
+    final String? idField = schema.idField;
+    if (idField == null) {
+      return WriteOutcome.blocked('مش عارفين رقم القاعدة على الراوتر، فمفيش مسح من التطبيق. امسحها من صفحة الراوتر.');
+    }
+    final String id = (rule.raw[idField] ?? '').trim();
+    if (id.isEmpty) return WriteOutcome.blocked('رقم القاعدة مش موجود في القراءة، فمفيش مسح.');
+    final String action = await _actionFor('Delete');
+    if (action.isEmpty) return WriteOutcome.blocked('مش لاقيينين اسم أمر المسح في صفحة الراوتر.');
+    final Map<String, String> params = <String, String>{
+      'IF_ACTION': action,
+      idField: id,
+      schema.macField: rule.mac,
+    };
+    try {
+      final String response = await client.menuWrite(
+        tag: read.tagUsed,
+        instId: read.instUsed,
+        params: params,
+      );
+      if (!ZteClient.responseOk(response)) return WriteOutcome.error('الراوتر رفض المسح.');
+    } catch (_) {
+      return WriteOutcome.error('طلب المسح مشي وصل.');
+    }
+    final ParentalRead after = await read();
+    for (final ParentalRule r in after.rules) {
+      if (r.mac.toLowerCase() == rule.mac.toLowerCase() && r.name == rule.name) {
+        return WriteOutcome.unverified('القاعدة لسه موجودة بعد المسح. امسحها من صفحة الراوتر.');
+      }
+    }
+    return WriteOutcome.ok('القراءة أكدت إن القاعدة اتشالت.');
+  }
+
+  Future<String> _actionFor(String preferred) async {
+    try {
+      final String html = await client.menuView(ZteClient.parentalView);
+      final List<String> actions = _actionsIn(html);
+      if (actions.contains(preferred)) return preferred;
+      for (final String a in actions) {
+        if (a.toLowerCase() == preferred.toLowerCase()) return a;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  static List<String> _actionsIn(String html) {
+    final Set<String> out = <String>{};
+    final RegExp re = RegExp(r'''IF_ACTION\s*[=:,]\s*['"]([A-Za-z_]+)['"]''');
+    for (final RegExpMatch m in re.allMatches(html)) {
+      final String? g = m.group(1);
+      if (g != null && g.isNotEmpty) out.add(g);
+    }
+    return out.toList();
+  }
 }
 
-/// حالة QoS كما هي مقروءة. قراءة بس: مفيش كتابة على صفحة QoS في النسخة دي.
+/// أسماء حقول QoS كما هي على الراوتر. بتتعلم من قاعدة موجودة، مش بتفترض.
+class QosSchema {
+  const QosSchema({
+    required this.nameField,
+    required this.rateField,
+    required this.idField,
+    required this.macField,
+    required this.policingRefField,
+    required this.sample,
+  });
+
+  final String nameField;
+  final String? rateField;
+  final String? idField;
+  final String? macField;
+  final String? policingRefField;
+  final Map<String, String> sample;
+
+  static String? _pick(Map<String, String> keys, List<String> exact, List<String> contains) {
+    for (final String n in exact) {
+      for (final String k in keys.keys) {
+        if (k.toLowerCase() == n) return k;
+      }
+    }
+    for (final String c in contains) {
+      for (final String k in keys.keys) {
+        if (k.toLowerCase().contains(c)) return k;
+      }
+    }
+    return null;
+  }
+
+  static Map<String, String> _merge(List<Map<String, String>> rows) {
+    final Map<String, String> m = <String, String>{};
+    for (final Map<String, String> r in rows) {
+      for (final MapEntry<String, String> e in r.entries) {
+        m[e.key] = e.value;
+      }
+    }
+    return m;
+  }
+
+  /// قاعدة Traffic Policing: الاسم + المعدل بالكيلوبت.
+  static QosSchema? policing(List<Map<String, String>> rows) {
+    if (rows.isEmpty) return null;
+    final Map<String, String> m = _merge(rows);
+    final String? name = _pick(m, <String>['name', 'policyname'], <String>['name']);
+    final String? rate = _pick(m, <String>['committedrate', 'rate', 'cir'], <String>['rate']);
+    if (name == null || rate == null) return null;
+    return QosSchema(
+      nameField: name,
+      rateField: rate,
+      idField: _pick(m, <String>['id', 'index'], <String>['index']),
+      macField: null,
+      policingRefField: null,
+      sample: m,
+    );
+  }
+
+  /// قاعدة Classification: الاسم + الماك المصدر + رقم قاعدة الـPolicing.
+  static QosSchema? classification(List<Map<String, String>> rows) {
+    if (rows.isEmpty) return null;
+    final Map<String, String> m = _merge(rows);
+    final String? name = _pick(m, <String>['name'], <String>['name']);
+    final String? mac = _pick(m, <String>['sourcemac', 'srcmac', 'macaddress'], <String>['mac']);
+    if (name == null || mac == null) return null;
+    return QosSchema(
+      nameField: name,
+      rateField: null,
+      idField: _pick(m, <String>['id', 'index'], <String>['index']),
+      macField: mac,
+      policingRefField: _pick(m, <String>['trafficpolicingruleindex', 'policingruleindex', 'policingindex'], <String>['policing']),
+      sample: m,
+    );
+  }
+}
+
+/// حالة QoS كما هي مقروءة، ومعاها اللي محتاجينه للكتابة.
 class QosStatus {
-  const QosStatus({required this.switchOn, required this.classifications, required this.policing, required this.note});
+  const QosStatus({
+    required this.switchOn,
+    required this.classifications,
+    required this.policing,
+    required this.note,
+    this.policingTag = '',
+    this.classificationTag = '',
+    this.policingRows = const <Map<String, String>>[],
+    this.classificationRows = const <Map<String, String>>[],
+    this.policingSchema,
+    this.classificationSchema,
+  });
 
   final bool? switchOn;
   final int classifications;
   final int policing;
   final String note;
+  final String policingTag;
+  final String classificationTag;
+  final List<Map<String, String>> policingRows;
+  final List<Map<String, String>> classificationRows;
+  final QosSchema? policingSchema;
+  final QosSchema? classificationSchema;
 
-  static const String downloadUnsupported =
-      'الراوتر مش بيدي حد تنزيل لكل جهاز.';
+  /// حد التنزيل لكل جهاز مش متاح على الفيرموير ده.
+  static const String downloadUnsupported = 'الراوتر مش بيدي حد تنزيل لكل جهاز.';
+
+  bool get canWrite =>
+      switchOn == true && policingSchema != null && classificationSchema != null;
+
+  List<Map<String, String>> get appPolicing => policingRows
+      .where((Map<String, String> r) =>
+          (r[policingSchema?.nameField ?? ''] ?? '').startsWith(appRulePrefix))
+      .toList();
+
+  List<Map<String, String>> get appClassifications => classificationRows
+      .where((Map<String, String> r) =>
+          (r[classificationSchema?.nameField ?? ''] ?? '').startsWith(appRulePrefix))
+      .toList();
 }
 
 class QosProbe {
@@ -281,14 +558,12 @@ class QosProbe {
 
   Future<QosStatus> read() async {
     bool? switchOn;
-    int classes = 0;
-    int police = 0;
     String note = 'صفحة QoS مش مقروءة من التطبيق لسه.';
     try {
-      final List<Map<String, String>> global = await client.readInstances(view: view, tag: 'qos_global_lua.lua');
+      final List<Map<String, String>> global =
+          await client.readInstances(view: view, tag: 'qos_global_lua.lua');
       if (global.isNotEmpty) {
-        final Map<String, String> row = global.first;
-        for (final MapEntry<String, String> e in row.entries) {
+        for (final MapEntry<String, String> e in global.first.entries) {
           final String k = e.key.toLowerCase();
           if (k.contains('enable') || k.contains('switch')) {
             final String v = e.value.toLowerCase();
@@ -299,24 +574,168 @@ class QosProbe {
         note = switchOn == true ? 'الـQoS شغال على الراوتر.' : 'الـQoS مقفول على الراوتر.';
       }
     } catch (_) {}
+
+    List<Map<String, String>> classes = const <Map<String, String>>[];
+    String classTag = '';
     for (final String tag in classificationTags) {
       try {
         final List<Map<String, String>> rows = await client.readInstances(view: view, tag: tag);
         if (rows.isNotEmpty) {
-          classes = rows.length;
+          classes = rows;
+          classTag = tag;
           break;
         }
       } catch (_) {}
     }
+    List<Map<String, String>> police = const <Map<String, String>>[];
+    String policeTag = '';
     for (final String tag in policingTags) {
       try {
         final List<Map<String, String>> rows = await client.readInstances(view: view, tag: tag);
         if (rows.isNotEmpty) {
-          police = rows.length;
+          police = rows;
+          policeTag = tag;
           break;
         }
       } catch (_) {}
     }
-    return QosStatus(switchOn: switchOn, classifications: classes, policing: police, note: note);
+    return QosStatus(
+      switchOn: switchOn,
+      classifications: classes.length,
+      policing: police.length,
+      note: note,
+      policingTag: policeTag,
+      classificationTag: classTag,
+      policingRows: police,
+      classificationRows: classes,
+      policingSchema: QosSchema.policing(police),
+      classificationSchema: QosSchema.classification(classes),
+    );
+  }
+
+  /// حد الرفع لكل جهاز: قاعدة Traffic Policing بالمعدل المطلوب، وقاعدة
+  /// Classification على Ingress LAN بالماك المصدر. القراءة بعدها بتأكد.
+  Future<WriteOutcome> applyUploadLimit({
+    required QosStatus before,
+    required String mac,
+    required int kbps,
+  }) async {
+    final QosSchema? policing = before.policingSchema;
+    final QosSchema? classification = before.classificationSchema;
+    if (before.switchOn != true) {
+      return WriteOutcome.blocked('الـQoS مقفول على الراوتر. لازم يتفتح من صفحة الراوتر الأول.');
+    }
+    if (policing == null || classification == null) {
+      return WriteOutcome.blocked(
+        'مفيش قاعدة QoS مرجعية على الراوتر نتعلم منها أسماء الحقول، فمفيش كتابة.',
+      );
+    }
+    final String suffix = mac.replaceAll(':', '').toLowerCase();
+    final String policeName = '${appRulePrefix}up-${suffix.length >= 4 ? suffix.substring(suffix.length - 4) : suffix}';
+    final String classRef = '${appRulePrefix}lan-$policeName';
+
+    final Map<String, String> pParams = Map<String, String>.from(policing.sample);
+    if (policing.idField != null) pParams.remove(policing.idField);
+    pParams[policing.nameField] = policeName;
+    if (policing.rateField != null) pParams[policing.rateField!] = kbps.toString();
+
+    try {
+      final String r1 = await client.menuWrite(tag: before.policingTag, params: pParams);
+      if (!ZteClient.responseOk(r1)) {
+        return WriteOutcome.error('الراوتر رفض قاعدة السرعة. مفيش تغيير.');
+      }
+    } catch (_) {
+      return WriteOutcome.error('طلب قاعدة السرعة مشي وصل.');
+    }
+
+    final QosStatus afterPolice = await read();
+    Map<String, String>? created;
+    for (final Map<String, String> row in afterPolice.policingRows) {
+      if ((row[policing.nameField] ?? '') == policeName) {
+        created = row;
+        break;
+      }
+    }
+    if (created == null) {
+      return WriteOutcome.unverified('الراوتر قبل قاعدة السرعة، لكن القراءة مش لاقياها. متعتمدش عليها.');
+    }
+
+    final Map<String, String> cParams = Map<String, String>.from(classification.sample);
+    if (classification.idField != null) cParams.remove(classification.idField);
+    cParams[classification.nameField] = classRef;
+    if (classification.macField != null) cParams[classification.macField!] = mac;
+    if (classification.policingRefField != null && policing.idField != null) {
+      final String ref = (created[policing.idField!] ?? '').trim();
+      if (ref.isNotEmpty) cParams[classification.policingRefField!] = ref;
+    }
+
+    try {
+      final String r2 = await client.menuWrite(tag: before.classificationTag, params: cParams);
+      if (!ZteClient.responseOk(r2)) {
+        return WriteOutcome.unverified(
+          'قاعدة السرعة اتكتبت، لكن قاعدة التطبيق على الجهاز اترفضت. حد الرفع مش مطبق، والرجوع متاح.',
+        );
+      }
+    } catch (_) {
+      return WriteOutcome.unverified(
+        'قاعدة السرعة اتكتبت، لكن طلب التطبيق على الجهاز مشي وصل. حد الرفع مش مطبق، والرجوع متاح.',
+      );
+    }
+
+    final QosStatus after = await read();
+    bool rateOk = false;
+    for (final Map<String, String> row in after.policingRows) {
+      if ((row[policing.nameField] ?? '') != policeName) continue;
+      final int? v = int.tryParse((row[policing.rateField ?? ''] ?? '').trim());
+      if (v == kbps) rateOk = true;
+    }
+    bool classOk = false;
+    for (final Map<String, String> row in after.classificationRows) {
+      if ((row[classification.nameField] ?? '') != classRef) continue;
+      final String m = (row[classification.macField ?? ''] ?? '').trim().toLowerCase();
+      if (m == mac.toLowerCase()) classOk = true;
+    }
+    if (rateOk && classOk) {
+      return WriteOutcome.ok('القراءة أكدت حد الرفع $kbps كيلوبت على الجهاز.');
+    }
+    return WriteOutcome.unverified('القراءة مش بتأكد حد الرفع كامل على الجهاز. راجعه من صفحة QoS، والرجوع متاح.');
+  }
+
+  /// بتمسح قواعد التطبيق من QoS، وبتتأكد بالقراءة.
+  Future<WriteOutcome> removeAppRules(QosStatus state) async {
+    int removed = 0;
+    for (final Map<String, String> row in state.appClassifications) {
+      final QosSchema? sch = state.classificationSchema;
+      if (sch == null || sch.idField == null) break;
+      final Map<String, String> params = <String, String>{
+        'IF_ACTION': 'Delete',
+        sch.idField!: (row[sch.idField!] ?? ''),
+        sch.nameField: (row[sch.nameField] ?? ''),
+      };
+      try {
+        await client.menuWrite(tag: state.classificationTag, params: params);
+        removed += 1;
+      } catch (_) {}
+    }
+    for (final Map<String, String> row in state.appPolicing) {
+      final QosSchema? sch = state.policingSchema;
+      if (sch == null || sch.idField == null) break;
+      final Map<String, String> params = <String, String>{
+        'IF_ACTION': 'Delete',
+        sch.idField!: (row[sch.idField!] ?? ''),
+        sch.nameField: (row[sch.nameField] ?? ''),
+      };
+      try {
+        await client.menuWrite(tag: state.policingTag, params: params);
+        removed += 1;
+      } catch (_) {}
+    }
+    final QosStatus after = await read();
+    final int left = after.appPolicing.length + after.appClassifications.length;
+    if (left == 0 && removed > 0) {
+      return WriteOutcome.ok('القراءة أكدت إن قواعد التطبيق اتشالت من QoS.');
+    }
+    if (removed == 0) return WriteOutcome.blocked('مفيش قواعد للتطبيق على QoS.');
+    return WriteOutcome.unverified('فيه $left قاعدة لسه موجودة. امسحها من صفحة QoS.');
   }
 }

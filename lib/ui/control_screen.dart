@@ -312,6 +312,12 @@ class _ControlScreenState extends State<ControlScreen> {
               'حد الرفع بيتكتب عن طريق QoS (Ingress LAN + Source MAC + Traffic Policing kbps). '
               '${qos?.note ?? 'حالة الـQoS مش مقروءة'}',
             ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _applyUploadLimit,
+              icon: const Icon(Icons.speed),
+              label: const Text('طبّق حد الرفع ١ ميجا على الأجهزة المختارة'),
+            ),
           ],
         ),
       ),
@@ -555,6 +561,87 @@ class _ControlScreenState extends State<ControlScreen> {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Text(l),
                 )).toList(),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        ],
+      ),
+    );
+    await _load();
+  }
+
+  Future<void> _applyUploadLimit() async {
+    final QosStatus? qos = _qos;
+    if (qos == null || !qos.canWrite) {
+      await _message(
+        'حد الرفع محتاج الـQoS شغال على الراوتر وقاعدة مرجعية واحدة نتعلم منها أسماء الحقول. '
+        'افتح QoS من صفحة الراوتر واعمل قاعدة Classification وقاعدة Traffic Policing واحدة، وبعدها اضغط إعادة القراءة.',
+      );
+      return;
+    }
+    final List<RouterDevice> targets = _targets;
+    if (targets.isEmpty) {
+      await _message('اختار جهاز واحد على الأقل، ومتستثنيهوش.');
+      return;
+    }
+    final bool? ok = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('حد الرفع'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('هيتكتب حد رفع $_uploadKbps كيلوبت (١ ميجا) لكل جهاز من دول:'),
+              ...targets.map((RouterDevice d) => Text('· ${d.name}')),
+              const SizedBox(height: 8),
+              const Text('حد التنزيل ٥ ميجا مش متاح على الراوتر ده، ومش هيتكتب أي رقم ليه.'),
+              const Text('لو جهاز واحد طلع مش مؤكد، هنوقف ومش هنكمّل على الباقي.'),
+            ],
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('اكتب')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    final List<String> lines = <String>[];
+    bool stopped = false;
+    for (final RouterDevice d in targets) {
+      final WriteOutcome out = await QosProbe(widget.client).applyUploadLimit(
+        before: qos,
+        mac: d.mac,
+        kbps: _uploadKbps,
+      );
+      lines.add('${d.name}: ${out.message}');
+      if (!out.isOk) {
+        stopped = true;
+        break;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('نتيجة حد الرفع'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              ...lines.map((String l) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(l),
+                  )),
+              if (stopped)
+                const Text('وقفنا عند أول جهاز مش مؤكد. راجع صفحة QoS قبل أي محاولة تانية.'),
+            ],
           ),
         ),
         actions: <Widget>[

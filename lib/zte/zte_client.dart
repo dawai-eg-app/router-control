@@ -236,7 +236,7 @@ class ZteClient {
             ? 'الراوتر بيحوّل لـhttps، والتطبيق بيكلم HTTP محلي بس.'
             : (next.port != 80 ? 'الراوتر بيحوّل لمنفذ ' + next.port.toString() + ' مش 80.' : 'التحويل اتجاوز الحد المسموح.');
         throw ZteException(
-          'الراوتر طلب تحويل مش مسموح.',
+          'الراوتر طلب تحويل لوجهة مش مسموحة؛ التطبيق رفض التحويل.',
           securityBlocked: true,
           detail: why + ' · ' + target,
         );

@@ -402,6 +402,7 @@ class ZteClient {
     final String tokenXml = await _get(
       '/?_type=loginData&_tag=login_token&_=${DateTime.now().millisecondsSinceEpoch}',
     );
+    loginTrace.add('رد التوكن: ' + _snippet(tokenXml));
     final String token = _xmlText(tokenXml);
     if (token.isEmpty) {
       throw ZteException(
@@ -410,7 +411,10 @@ class ZteClient {
       );
     }
 
-    final String hash = sha256.convert(utf8.encode('$password$token')).toString();
+    // الصيغة المتفق عليها لراوترات ZXHN: base64( SHA-256(باسورد + توكن) ).
+    final String hash = base64Encode(
+      utf8.encode(sha256.convert(utf8.encode('$password$token')).toString()),
+    );
     final String resp = await _post('/?_type=loginData&_tag=login_entry', <String, String>{
       'action': 'login',
       'Username': username,

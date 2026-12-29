@@ -21,12 +21,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
   final TextEditingController _user = TextEditingController(text: 'admin');
   final TextEditingController _password = TextEditingController();
 
-  final FlutterSecureStorage _store = const FlutterSecureStorage();
+  final FlutterSecureStorage _store = const FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
 
   bool _busy = false;
   bool _advanced = false;
   bool _locked = false;
   bool _offerOtherAddress = false;
+  bool _remember = true;
+  bool _autoTried = false;
   bool _discovering = true;
   String? _discoveryNote;
   String? _error;
@@ -88,6 +92,37 @@ class _ConnectScreenState extends State<ConnectScreen> {
         }
       }
     });
+    if (!_autoTried) {
+      _autoTried = true;
+      await _tryStoredPassword();
+    }
+  }
+
+  /// لو فيه باسورد محفوظ، بندخل بيه مرة واحدة بس.
+  Future<void> _tryStoredPassword() async {
+    String? stored;
+    try {
+      stored = await _store.read(key: 'admin_password');
+    } catch (_) {}
+    if (stored == null || stored.isEmpty) return;
+    if (!mounted || _busy || _locked) return;
+    setState(() {
+      _password.text = stored!;
+      _remember = true;
+    });
+    await _connect();
+  }
+
+  Future<void> _forgetPassword() async {
+    try {
+      await _store.delete(key: 'admin_password');
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _password.clear();
+      _remember = false;
+      _discoveryNote = 'الباسورد المحفوظ اتمسح من الجهاز.';
+    });
   }
 
   /// بيقرا عنوان الواي فاي تاني، عشان المستخدم يشوفه بعينه قبل ما يدوس دخول.
@@ -142,6 +177,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
       try {
         await _store.write(key: 'last_network_prefix', value: LocalNet.subnetOf(address));
         await _store.write(key: 'last_router_address', value: address);
+        if (_remember) {
+          await _store.write(key: 'admin_password', value: _password.text);
+        } else {
+          await _store.delete(key: 'admin_password');
+        }
       } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).push(
@@ -157,13 +197,18 @@ class _ConnectScreenState extends State<ConnectScreen> {
       final bool locked = e is ZteException && e.locked;
       if (e is ZteException && e.authFailure) {
         // الراوتر رد فعلًا ورفض الباسورد: ده مش فشل شبكة، ومفيش داعي نغيّر العنوان.
+        try {
+          await _store.delete(key: 'admin_password');
+        } catch (_) {}
+        if (!mounted) return;
         setState(() {
           _locked = locked;
           _offerOtherAddress = false;
           _error = e.message +
               '\nالراوتر موجود ورد على الطلب، بس رفض الباسورد.\n'
                   'الافتراضي على راوترات ZTE غالبًا admin / admin، أو الباسورد اللي على استيكر الراوتر. '
-                  'الراوتر بيعمل قفل بعد محاولتين غلط، فخد وقتك قبل ما تجرّب تاني.';
+                  'الراوتر بيعمل قفل بعد محاولتين غلط، فخد وقتك قبل ما تجرّب تاني.\n'
+                  'لو كان فيه باسورد محفوظ على الجهاز، اتمسح عشان تكتبه من جديد.';
           _detail = _technical(e.detail);
         });
       } else if (locked) {
@@ -394,6 +439,26 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _busy ? null : _connect(),
+                  ),
+                  CheckboxListTile(
+                    value: _remember,
+                    onChanged: _locked
+                        ? null
+                        : (bool? v) => setState(() => _remember = v ?? false),
+                    title: const Text('احفظ الباسورد على الجهاز'),
+                    subtitle: const Text(
+                      'بيتخزن مشفّر على الموبايل (Keystore) وبس، ومش بيتكتب في أي لوج ولا في النسخ الاحتياطي.',
+                    ),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _forgetPassword,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('امسح الباسورد المحفوظ'),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Align(

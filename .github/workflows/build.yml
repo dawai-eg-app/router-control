@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.19 release after all checks pass
+        description: Publish v0.1.20 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.19
-      APP_BUILD_NUMBER: 19
+      APP_VERSION: 0.1.20
+      APP_BUILD_NUMBER: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -57,6 +57,8 @@ jobs:
           if 'usesCleartextTraffic' not in s:
               s = s.replace('<application', '<application\n        android:usesCleartextTraffic="true"', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="تحكم الراوتر"', s, count=1)
+          if 'android:allowBackup' not in s:
+              s = s.replace('<application', '<application\n        android:allowBackup="false"', 1)
           open(p, 'w', encoding='utf-8').write(s)
           print(s)
           PY
@@ -252,9 +254,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.19
-          name: v0.1.19
+          tag_name: v0.1.20
+          name: v0.1.20
           body: |
+            الباسورد: خانة «احفظ الباسورد على الجهاز» (مفعّلة افتراضيًا) بتخزّنه مشفّر في Keystore، ودخول تلقائي لما يكون محفوظ، ولو الراوتر رفضه بيتمسح، وفيه زرار «امسح الباسورد المحفوظ». النسخ الاحتياطي مقفول.
             الدخول: بقى بيدعم صيغتين لراوترات ZTE — واجهة loginData الحديثة، وفورم Frm_Logintoken القديم — وبيختار من صفحة الدخول نفسها، محاولة واحدة بس. و«تفاصيل تقنية» بقت تكتب كود الرد، وهل لقينا توكن، وأسماء حقول الفورم، ورد الراوتر.
             التصنيف: بقى بيفرّق بين «مش قادر يوصل» و«وصل والراوتر رفض الباسورد» و«دخل». لو الباسورد غلط بيقول كده، وبيكتب كود الرد والعنوان والموديل في التفاصيل التقنية.
             العنوان: التطبيق بيقرا بوابة الواي فاي من أندرويد الأول، وبعدها آخر عنوان شغال، وبعدها قايمة العناوين المعروفة (فيها 192.168.100.1 لراوترات الفيبر) على المنافذ 80 و443 و8080، والعنوان ظاهر وقابل للتعديل قبل الدخول.

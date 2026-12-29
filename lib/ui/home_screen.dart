@@ -237,6 +237,26 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
                       ),
                     ],
+                    if (widget.client.pageHints.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      const Text('مقتطفات من الصفحة الرئيسية:',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        widget.client.pageHints.join('\n\n'),
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                      ),
+                    ],
+                    if (widget.client.pagePaths.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      const Text('مسارات مقترحة من الصفحة:',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        widget.client.pagePaths.join('\n'),
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                      ),
+                    ],
                   ],
                 )
               : ListView.separated(

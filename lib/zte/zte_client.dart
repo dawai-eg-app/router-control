@@ -39,6 +39,8 @@ class SecurityDiagnostics {
   static void recordBlockedAddress() => _record('اترفض عنوان غير محلي قبل الاتصال.');
   static void recordBlockedRedirect() => _record('اترفض تحويل HTTP قبل متابعة الاتصال.');
   static void recordFollowedRedirect(String where) => _record('اتبع تحويل محلي إلى: ' + where);
+  static void recordSwitchedToHttps(String host) =>
+      _record('اتحوّلت الجلسة كلها لـhttps على ' + host + ':443.');
   static void recordBlockedWrite() => _record('اترفضت محاولة كتابة إعدادات؛ الكتابة مقفولة في هذا الإصدار.');
 
   static void _record(String message) {
@@ -68,12 +70,14 @@ class ZteClient {
     return ZteClient._(host, s, httpClient ?? ZteClient.defaultClient(), minRequestGap);
   }
 
-  ZteClient._(this._host, this._scheme, this._http, this._minGap)
-      : baseUrl = '$_scheme://$_host';
+  ZteClient._(this._host, this._scheme, this._http, this._minGap);
 
   final String _host;
-  final String _scheme;
-  final String baseUrl;
+  String _scheme;
+  String get baseUrl => '$_scheme://$_host';
+
+  /// الأصل اللي الطلبات بتتبعت له فعلًا (سكيم + بورت)، للعرض في التشخيص.
+  String get origin => '$_scheme://$_host:${_scheme == 'https' ? 443 : 80}';
   final http.Client _http;
   final Duration _minGap;
   final Map<String, String> _cookies = {};
@@ -282,6 +286,11 @@ class ZteClient {
           securityBlocked: true,
           detail: why + ' · ' + target,
         );
+      }
+      if (next.scheme == 'https' && next.port == 443 && _scheme != 'https') {
+        // الراوتر بيحوّل لـhttps: بنكمّل الجلسة كلها على https عشان الكوكي ماتضيعش.
+        _scheme = 'https';
+        SecurityDiagnostics.recordSwitchedToHttps(next.host);
       }
       lastExchange = request.method + ' ' + request.url.toString() + ' → HTTP ' +
           streamed.statusCode.toString() + ' (تحويل إلى ' + next.toString() + ')';
@@ -712,6 +721,12 @@ class ZteClient {
   /// نتيجة كل محاولة قراءة صفحة أجهزة: المسار والطول وعدد الأجهزة اللي فيه.
   List<String> deviceProbe = <String>[];
 
+  /// مقتطفات من صفحة الراوتر الرئيسية بتوضح منين بتيجي بيانات الأجهزة.
+  List<String> pageHints = <String>[];
+
+  /// مسارات مقترحة مستخرجة من الصفحة نفسها (nextpage / _tag / .lua).
+  List<String> pagePaths = <String>[];
+
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[
     'getpage.lua?pid=1002&nextpage=status_lte.lua',
@@ -846,6 +861,36 @@ class ZteClient {
     return out;
   }
 
+  /// بيستخرج من الصفحة نفسها أي مسار ممكن يجيب الأجهزة، ومقتطفات تدل على المصدر.
+  void _collectPageHints(String home) {
+    pageHints = <String>[];
+    pagePaths = <String>[];
+    for (final String needle in <String>[
+      'nextpage=',
+      'AccessDev',
+      'MACAddress',
+      'HostName',
+      'HostNameList',
+      'ajax',
+      'getpage',
+    ]) {
+      final int i = home.indexOf(needle);
+      if (i < 0) continue;
+      final int from = i > 100 ? i - 100 : 0;
+      final int to = i + 220 < home.length ? i + 220 : home.length;
+      pageHints.add(needle + ' → ' + _snippet(home.substring(from, to)));
+    }
+    for (final RegExpMatch m in RegExp(r'nextpage=([A-Za-z0-9_.\-]+)').allMatches(home)) {
+      final String path = 'getpage.lua?pid=1002&nextpage=' + m.group(1)!;
+      if (!pagePaths.contains(path)) pagePaths.add(path);
+    }
+    for (final RegExpMatch m in RegExp(r'([A-Za-z0-9_]{3,40}\.lua)').allMatches(home)) {
+      final String path = '?_type=menuData&_tag=' + m.group(1)!;
+      if (!pagePaths.contains(path)) pagePaths.add(path);
+    }
+    if (pagePaths.length > 10) pagePaths = pagePaths.sublist(0, 10);
+  }
+
   /// بيقرا الصفحة الرئيسية بعد الدخول: فيها جدول WLAN/LAN/USB Devices.
   Future<List<RouterDevice>> _devicesFromHome() async {
     try {
@@ -855,6 +900,7 @@ class ZteClient {
         deviceProbe.add('GET / · HTTP ' + res.statusCode.toString() + ' · صفحة دخول (السيشن مش داخل)');
         return const <RouterDevice>[];
       }
+      _collectPageHints(body);
       final List<RouterDevice> found = parseDeviceHtml(body);
       final int rows = RegExp(
         r'<tr[^>]*>',
@@ -878,6 +924,7 @@ class ZteClient {
     final List<RouterDevice> out = <RouterDevice>[];
     final List<String> targets = <String>[];
     for (final String p in <String>[
+      ...pagePaths,
       ...await _discoverDevicePaths(),
       ...await _discoverLuaTags(),
       ...devicePages,

@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../net/device_gateway.dart';
 import '../net/gateway_finder.dart';
 import '../net/local_net.dart';
+import '../net/router_models.dart';
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
 
@@ -31,6 +33,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _detail;
   ZteClient? _client;
   String _clientAddress = '';
+  String _clientScheme = 'http';
 
   @override
   void initState() {
@@ -38,44 +41,69 @@ class _ConnectScreenState extends State<ConnectScreen> {
     _startDiscovery();
   }
 
-  /// بنستخدم آخر عنوان اشتغل، ولو مفيش بندوّر على بوابة الشبكة.
+  /// المصدر الأول: بوابة الواي فاي من نظام أندرويد. وبعدها آخر عنوان اشتغل،
+  /// وبعدها قايمة العناوين المعروفة.
   Future<void> _startDiscovery() async {
     setState(() {
       _discovering = true;
       _discoveryNote = null;
+      _detail = null;
     });
     String? saved;
     try {
       saved = await _store.read(key: 'last_router_address');
     } catch (_) {}
+    final String? device = await DeviceGateway.read();
     if (!mounted) return;
-    if (saved != null && saved.isNotEmpty) {
-      final String last = saved;
-      setState(() {
-        _address.text = last;
-        _discoveryNote = 'بنجرب آخر عنوان اشتغل: ' + last;
-      });
-    }
-    final String? found = await GatewayFinder.find(preferred: saved);
+    if (device != null) _address.text = device;
+    final String? found = await GatewayFinder.find(preferred: saved, device: device);
     if (!mounted) return;
     setState(() {
       _discovering = false;
       if (found != null) {
         _address.text = found;
         final int? answeredPort = GatewayFinder.lastPort[found];
-        _discoveryNote = (answeredPort != null && answeredPort != 80)
-            ? 'الراوتر بيرد على المنفذ ' + answeredPort.toString() + ' — التطبيق بيكلم 80 بس.'
-            : 'لقينا الراوتر على ' + found;
+        final String via = (device != null && device == found)
+            ? 'عنوان الواي فاي'
+            : (saved != null && saved == found ? 'آخر عنوان اشتغل' : 'من قايمة العناوين المعروفة');
+        final String portNote = answeredPort == null
+            ? ''
+            : (answeredPort == 80
+                ? ' — بيرد على المنفذ 80.'
+                : ' — بيرد على المنفذ ' + answeredPort.toString() + ' بس.');
+        _discoveryNote = 'الراوتر بيرد على ' + found + ' (' + via + ')' + portNote;
       } else {
+        final String head = device != null
+            ? 'عنوان الواي فاي: ' + device + '، ومش بيرد.'
+            : 'مقدرناش نقرا عنوان الواي فاي من النظام.';
         final List<String> tried = GatewayFinder.lastTried;
         _discoveryNote = tried.isEmpty
-            ? 'ملقيناش أي شبكة على الموبايل. اتأكد إن الواي فاي شغال، أو اكتب العنوان من «خيارات متقدمة».'
-            : 'جرّبنا ' + tried.length.toString() + ' عنوان، كلهم مرتين بمهلة ١٥ ثانية: ' + tried.join('، ');
+            ? head + ' ومفيش شبكة محلية على الموبايل؛ اتأكد إن الواي فاي شغال، واكتب العنوان من لابل الراوتر.'
+            : head + ' جرّبنا ' + tried.length.toString() +
+                ' عنوان على المنافذ 80 و443 و8080: ' + tried.join('، ');
         final Map<String, String> errs = GatewayFinder.lastErrors;
         if (errs.isNotEmpty) {
           final String firstIp = errs.keys.first;
           _detail = 'آخر خطأ على ' + firstIp + ': ' + (errs[firstIp] ?? '');
         }
+      }
+    });
+  }
+
+  /// بيقرا عنوان الواي فاي تاني، عشان المستخدم يشوفه بعينه قبل ما يدوس دخول.
+  Future<void> _readDeviceAddress() async {
+    setState(() => _discovering = true);
+    final String? device = await DeviceGateway.read();
+    if (!mounted) return;
+    setState(() {
+      _discovering = false;
+      if (device != null) {
+        _address.text = device;
+        _discoveryNote = 'عنوان الواي فاي من الموبايل: ' + device + ' — عدّله لو مختلف.';
+      } else {
+        _discoveryNote = DeviceGateway.lastError != null
+            ? 'قراءة عنوان الواي فاي فشلت: ' + DeviceGateway.lastError!
+            : 'النظام مرجّعش عنوان بوابة. اكتب العنوان من لابل الراوتر.';
       }
     });
   }
@@ -99,10 +127,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
     try {
       final String address = ZteClient.normalizeRouterIpv4(_address.text);
-      if (_client == null || _clientAddress != address || _client!.isClosed) {
+      final String scheme = GatewayFinder.lastScheme[address] ?? 'http';
+      if (_client == null ||
+          _clientAddress != address ||
+          _clientScheme != scheme ||
+          _client!.isClosed) {
         _client?.close();
-        _client = ZteClient(address);
+        _client = ZteClient(address, scheme: scheme);
         _clientAddress = address;
+        _clientScheme = scheme;
       }
       final ZteClient client = _client!;
       await client.login(username: _user.text.trim(), password: _password.text);
@@ -196,8 +229,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
     setState(() {
       _offerOtherAddress = true;
-      _error = 'الراوتر مش بيرد على $address. الموبايل على نفس الشبكة ($target.x)، '
-          'بس العنوان ده مش بيرد. اتأكد من العنوان من لابل الراوتر، أو جرّب عنوان تاني.';
+      _error = 'الراوتر مش موجود.\n'
+          'جرّبنا العنوان $address والموبايل على نفس الشبكة ($target.x)، '
+          'بس مفيش رد.\n'
+          'اتأكد إن الواي فاي متصل بشبكة البيت، وإن العنوان هو اللي على لابل الراوتر '
+          '(مش كل الراوترات 192.168.1.1)، وبعدها جرّب تاني.';
       _detail = detail + '\nالطلب: http://' + address + ':80/';
     });
   }
@@ -207,10 +243,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
     final String guess = subnets.isEmpty ? '192.168.1' : subnets.first;
     final List<String> options = <String>[
       '$guess.1',
-      '192.168.1.1',
-      '192.168.0.1',
-      '192.168.8.1',
-      '192.168.100.1',
+      ...GatewayFinder.knownOrder,
+      ...RouterModels.knownDefaultAddresses(),
     ];
     final List<String> unique = <String>[];
     for (final String o in options) {
@@ -225,7 +259,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
             child: Text(
-              'العنوان بيتكتب من لابل الراوتر. دي العناوين الشائعة على شبكتك:',
+              'العنوان بيتكتب من لابل الراوتر. راوترات الفيبر الجديدة (زي هواوي HG8145V5) '
+              'عنوانها 192.168.100.1 مش 192.168.1.1. دي الاقتراحات:',
               style: TextStyle(fontSize: 12),
             ),
           ),
@@ -304,6 +339,28 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ),
                   const SizedBox(height: 12),
                   TextField(
+                    controller: _address,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                    ],
+                    decoration: const InputDecoration(
+                      labelText: 'عنوان الراوتر',
+                      helperText: 'مقروء من الواي فاي. عدّله لو مختلف عن اللي على لابل الراوتر.',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: OutlinedButton.icon(
+                      onPressed: _discovering || _busy ? null : _readDeviceAddress,
+                      icon: const Icon(Icons.settings_ethernet),
+                      label: const Text('اقرأ العنوان تاني'),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
                     controller: _password,
                     obscureText: true,
                     enabled: !_locked,
@@ -323,19 +380,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                   if (_advanced) ...<Widget>[
-                    TextField(
-                      controller: _address,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: <TextInputFormatter>[
-                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                      ],
-                      decoration: const InputDecoration(
-                        labelText: 'عنوان IPv4 المحلي للراوتر (يدوي)',
-                        hintText: '192.168.1.1',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
                     TextField(
                       controller: _user,
                       decoration: const InputDecoration(
@@ -370,14 +414,31 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         ],
                       ),
                     ),
-                    if (_offerOtherAddress) ...<Widget>[
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: _pickOtherAddress,
-                        icon: const Icon(Icons.swap_horiz),
-                        label: const Text('جرّب عنوان تاني'),
-                      ),
-                    ],
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        if (_offerOtherAddress)
+                          OutlinedButton.icon(
+                            onPressed: _pickOtherAddress,
+                            icon: const Icon(Icons.swap_horiz),
+                            label: const Text('جرّب عنوان تاني'),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: DeviceGateway.openWifiSettings,
+                          icon: const Icon(Icons.wifi),
+                          label: const Text('فتح إعدادات الواي فاي'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            _error = null;
+                            _detail = null;
+                          }),
+                          child: const Text('إلغاء'),
+                        ),
+                      ],
+                    ),
                   ],
                   const SizedBox(height: 16),
                   FilledButton(

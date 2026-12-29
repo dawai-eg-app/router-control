@@ -51,15 +51,19 @@ class ZteClient {
   factory ZteClient(
     String routerIpv4, {
     http.Client? httpClient,
+    String scheme = 'http',
     Duration minRequestGap = const Duration(milliseconds: 1200),
   }) {
     final String host = normalizeRouterIpv4(routerIpv4);
-    return ZteClient._(host, httpClient ?? ZteClient.defaultClient(), minRequestGap);
+    final String s = scheme == 'https' ? 'https' : 'http';
+    return ZteClient._(host, s, httpClient ?? ZteClient.defaultClient(), minRequestGap);
   }
 
-  ZteClient._(this._host, this._http, this._minGap) : baseUrl = 'http://$_host';
+  ZteClient._(this._host, this._scheme, this._http, this._minGap)
+      : baseUrl = '$_scheme://$_host';
 
   final String _host;
+  final String _scheme;
   final String baseUrl;
   final http.Client _http;
   final Duration _minGap;
@@ -73,6 +77,9 @@ class ZteClient {
 
   /// إصدار السوفتوير كما قرأه التطبيق من الراوتر، لو متاح.
   String? firmwareVersion;
+
+  /// موديل الراوتر كما قرأه التطبيق من الراوتر، لو متاح.
+  String? model;
 
   /// أي كتابة مسموحة بس لو الإصدار معروف ومطابق تمامًا، وفي النسخة دي
   /// مفيش أي كتابة أصلاً.
@@ -133,9 +140,10 @@ class ZteClient {
 
   bool _isAllowedUri(Uri uri) {
     try {
-      return uri.scheme == 'http' &&
+      final bool schemeOk = uri.scheme == _scheme &&
+          ((_scheme == 'http' && uri.port == 80) || (_scheme == 'https' && uri.port == 443));
+      return schemeOk &&
           uri.host == _host &&
-          uri.port == 80 &&
           uri.userInfo.isEmpty &&
           normalizeRouterIpv4(uri.host) == _host;
     } on FormatException {
@@ -556,6 +564,9 @@ class ZteClient {
             final String k = kv.key.toLowerCase();
             if (k.contains('softwareversion') || k.contains('firmware')) {
               firmwareVersion = kv.value.trim();
+            }
+            if (k.contains('model')) {
+              model = kv.value.trim();
             }
           }
           return values;

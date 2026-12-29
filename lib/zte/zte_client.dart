@@ -627,17 +627,19 @@ class ZteClient {
 
   /// صفحات «الأجهزة المتصلة» اللي بنجربها على واجهة ZTE، بالترتيب.
   static const List<String> devicePages = <String>[
-    'getpage.gch?pid=1002&nextpage=net_wlanstation.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_wlanstation_2g.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_wlanstation_5g.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_localnet.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_usb.t.gch',
-    'getpage.lua?pid=1002&nextpage=net_wlanstation.t.gch',
-    'getpage.gch?pid=1002&nextpage=lan_devices.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_lanstation.t.gch',
-    'getpage.gch?pid=1002&nextpage=accessdev_ssiddev_lua.lua',
-    'getpage.gch?pid=1002&nextpage=accessdev_landevs_lua.lua',
-    'getpage.gch?pid=1002&nextpage=localnet_status_lua.lua',
+    'getpage.lua?pid=1002&nextpage=net_wlanstation.lua',
+    'getpage.lua?pid=1002&nextpage=net_wlanstation.t.lua',
+    'getpage.lua?pid=1002&nextpage=net_localnet.lua',
+    'getpage.lua?pid=1002&nextpage=lan_devices.lua',
+    'getpage.lua?pid=1002&nextpage=net_lanstation.lua',
+    'getpage.lua?pid=1002&nextpage=accessdev.lua',
+    'getpage.lua?pid=1002&nextpage=net_usb.lua',
+    '?_type=menuData&_tag=wlan_client_info_lua.lua',
+    '?_type=menuData&_tag=accessdev_lua.lua',
+    '?_type=menuData&_tag=wlan_station_lua.lua',
+    '?_type=menuData&_tag=accessdev_ssiddev_lua.lua',
+    '?_type=menuData&_tag=accessdev_landevs_lua.lua',
+    '?_type=menuData&_tag=localnet_status_lua.lua',
   ];
 
   /// نتيجة كل محاولة قراءة صفحة أجهزة: المسار والطول وعدد الأجهزة اللي فيه.
@@ -645,12 +647,13 @@ class ZteClient {
 
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[
-    'getpage.gch?pid=1002&nextpage=status_lte.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_lte_status.t.gch',
-    'getpage.gch?pid=1002&nextpage=status_devicestatus.t.gch',
-    'getpage.gch?pid=1002&nextpage=net_wan_status.t.gch',
-    'getpage.gch?pid=1002&nextpage=status_wan.t.gch',
-    'getpage.gch?pid=1002&nextpage=status_lua.lua',
+    'getpage.lua?pid=1002&nextpage=status_lte.lua',
+    'getpage.lua?pid=1002&nextpage=net_lte_status.lua',
+    'getpage.lua?pid=1002&nextpage=status_devicestatus.lua',
+    'getpage.lua?pid=1002&nextpage=net_wan_status.lua',
+    'getpage.lua?pid=1002&nextpage=status_wan.lua',
+    '?_type=menuData&_tag=status_lua.lua',
+    '?_type=menuData&_tag=devinfo_lua.lua',
   ];
 
   /// نتيجة كل محاولة قراءة صفحة حالة: المسار وكود الرد وعدد الأزواج.
@@ -768,22 +771,39 @@ class ZteClient {
   Future<List<RouterDevice>> _devicesFromPages() async {
     final List<RouterDevice> out = <RouterDevice>[];
     final List<String> targets = <String>[];
-    for (final String p in <String>[...await _discoverDevicePaths(), ...devicePages]) {
+    for (final String p in <String>[
+      ...await _discoverDevicePaths(),
+      ...await _discoverLuaTags(),
+      ...devicePages,
+    ]) {
       if (!targets.contains(p)) targets.add(p);
     }
+    bool peeked = false;
     for (final String path in targets) {
       try {
-        final http.Response res = await _getFull('/' + path);
-        final String body = res.body;
+        http.Response res = await _getFull('/' + path);
+        String body = res.body;
+        if (res.statusCode == 200 && body.length < 400) {
+          // بعض الفيرموير بيرفض الطلب من غير كاش-باستر.
+          final http.Response again =
+              await _getFull('/' + path + '&_=' + DateTime.now().millisecondsSinceEpoch.toString());
+          if (again.body.length > body.length) {
+            res = again;
+            body = again.body;
+          }
+        }
         if (body.contains('Frm_Logintoken') || body.contains('login_entry')) {
           deviceProbe.add(path + ' · HTTP ' + res.statusCode.toString() + ' · صفحة دخول');
           continue;
         }
         final List<RouterDevice> found = parseDeviceHtml(body);
-        deviceProbe.add(
-          path + ' · HTTP ' + res.statusCode.toString() + ' · ' +
-              body.length.toString() + ' حرف · أجهزة: ' + found.length.toString(),
-        );
+        String line = path + ' · HTTP ' + res.statusCode.toString() + ' · ' +
+            body.length.toString() + ' حرف · أجهزة: ' + found.length.toString();
+        if (res.statusCode == 200 && !peeked) {
+          peeked = true;
+          line += '\n  أول الرد: ' + _snippet(body);
+        }
+        deviceProbe.add(line);
         for (final RouterDevice d in found) {
           final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
           bool exists = false;
@@ -797,6 +817,21 @@ class ZteClient {
         deviceProbe.add(path + ' · فشل: ' + _snippet(e.toString()));
       }
     }
+    return out;
+  }
+
+  /// بيستخرج أي مسار .lua مذكور في صفحة الراوتر ويجربه كـ_tag.
+  Future<List<String>> _discoverLuaTags() async {
+    final List<String> out = <String>[];
+    try {
+      final String home = await _get('/');
+      for (final RegExpMatch m in RegExp(r'([A-Za-z0-9_]{3,40}\.lua)').allMatches(home)) {
+        final String tag = m.group(1)!;
+        final String path = '?_type=menuData&_tag=' + tag;
+        if (!out.contains(path)) out.add(path);
+        if (out.length >= 6) break;
+      }
+    } catch (_) {}
     return out;
   }
 

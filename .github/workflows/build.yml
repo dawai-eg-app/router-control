@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.23 release after all checks pass
+        description: Publish v0.1.24 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.23
-      APP_BUILD_NUMBER: 23
+      APP_VERSION: 0.1.24
+      APP_BUILD_NUMBER: 24
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -254,9 +254,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.23
-          name: v0.1.23
+          tag_name: v0.1.24
+          name: v0.1.24
           body: |
+            المسارات: كل مسارات الأجهزة والحالة بقت عيلة .lua (زي ما الفيرموير بيرد)، مع كاش-باستر وإعادة محاولة، وعرض أول ٣٠٠ حرف من أول رد 200 في تاب الأجهزة.
             الشبكة: تاب السرعة بقى يعرض حالة الشبكة (RSRP/RSRQ/SINR/RSSI/نوع الشبكة/الباند/المشغل/مدة الاتصال) من صفحات الحالة، ولو الموديل مش بيرجّعها بيكتب «غير متاح على الموديل ده». و«حول» بقى يعرض الموديل والفيرموير والهاردوير ووقت الراوتر.
             الأجهزة: بيقرا صفحات الأجهزة المتصلة في واجهة ZTE (net_wlanstation.t.gch وغيرها) ويستخرج الاسم والماك والـIP من الجدول، ولو ملقاش بيعرض مسارات الصفحات اللي جربها.
             الباسورد: خانة «احفظ الباسورد على الجهاز» (مفعّلة افتراضيًا) بتخزّنه مشفّر في Keystore، ودخول تلقائي لما يكون محفوظ، ولو الراوتر رفضه بيتمسح، وفيه زرار «امسح الباسورد المحفوظ». النسخ الاحتياطي مقفول.

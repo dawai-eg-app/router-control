@@ -37,6 +37,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String? get _firmware => widget.client.firmwareVersion;
 
+  String? get _model => widget.client.model;
+
   @override
   void dispose() {
     widget.client.close();
@@ -672,7 +674,11 @@ class _HomeScreenState extends State<HomeScreen> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: Text('إصدار الراوتر: $_firmware. مفيش تحذير منشور مطابق للإصدار ده في التطبيق.'),
+              child: Text(
+                'إصدار الراوتر: $_firmware.'
+                '${_model != null ? ' الموديل: $_model.' : ''}'
+                ' مفيش تحذير منشور مطابق للإصدار ده في التطبيق.',
+              ),
             ),
           ),
         const SizedBox(height: 8),

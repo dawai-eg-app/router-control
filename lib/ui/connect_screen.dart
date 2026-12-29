@@ -155,11 +155,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (e) {
       if (!mounted) return;
       final bool locked = e is ZteException && e.locked;
-      if (locked) {
+      if (e is ZteException && e.authFailure) {
+        // الراوتر رد فعلًا ورفض الباسورد: ده مش فشل شبكة، ومفيش داعي نغيّر العنوان.
+        setState(() {
+          _locked = locked;
+          _offerOtherAddress = false;
+          _error = e.message +
+              '\nالراوتر موجود ورد على الطلب، بس رفض الباسورد.\n'
+                  'الافتراضي على راوترات ZTE غالبًا admin / admin، أو الباسورد اللي على استيكر الراوتر. '
+                  'الراوتر بيعمل قفل بعد محاولتين غلط، فخد وقتك قبل ما تجرّب تاني.';
+          _detail = _technical(e.detail);
+        });
+      } else if (locked) {
         setState(() {
           _error = e.toString();
           _locked = true;
           _offerOtherAddress = false;
+          _detail = _technical(e is ZteException ? e.detail : null);
         });
       } else {
         await _diagnoseFailure(_address.text.trim(), e);
@@ -170,18 +182,30 @@ class _ConnectScreenState extends State<ConnectScreen> {
     }
   }
 
+  /// تفاصيل تقنية موحّدة: كود الرد والعنوان والموديل لو معروفين.
+  String _technical(String? base) {
+    final List<String> parts = <String>[];
+    if (base != null && base.isNotEmpty) parts.add(base);
+    final String? exchange = _client?.lastExchange;
+    if (exchange != null && exchange.isNotEmpty) parts.add('آخر تبادل: ' + exchange);
+    final String? model = _client?.model;
+    if (model != null && model.isNotEmpty) parts.add('الموديل: ' + model);
+    if (SecurityDiagnostics.events.isNotEmpty) {
+      parts.add('آخر حدث: ' + SecurityDiagnostics.events.last);
+    }
+    return parts.join('\n');
+  }
+
   /// بيفرّق بين: مش على شبكة البيت خالص، أو على شبكة البيت والراوتر مش بيرد.
   Future<void> _diagnoseFailure(String rawAddress, Object error) async {
     // لو الاستثناء نفسه عنده سبب واضح (timeout / socket / tls / تحويل مرفوض)،
     // بنعرضه هو بدل الرسالة العامة.
     if (error is ZteException && error.detail != null) {
-      final String last = SecurityDiagnostics.events.isEmpty
-          ? ''
-          : '\nآخر حدث: ' + SecurityDiagnostics.events.last;
+      final String tech = _technical(error.detail);
       if (!mounted) return;
       setState(() {
         _error = error.message;
-        _detail = error.detail! + last;
+        _detail = tech;
         _offerOtherAddress = true;
       });
       return;

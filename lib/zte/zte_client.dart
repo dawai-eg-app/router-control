@@ -10,10 +10,19 @@ import 'package:xml/xml.dart';
 import 'models.dart';
 
 class ZteException implements Exception {
-  ZteException(this.message, {this.locked = false, this.securityBlocked = false, this.detail});
+  ZteException(
+    this.message, {
+    this.locked = false,
+    this.securityBlocked = false,
+    this.authFailure = false,
+    this.detail,
+  });
   final String message;
   final bool locked;
   final bool securityBlocked;
+
+  /// الراوتر رد فعلًا بس رفض بيانات الدخول. ده مش فشل شبكة.
+  final bool authFailure;
 
   /// نص الاستثناء الأصلي، للعرض في شاشة الخطأ عشان نعرف السبب بدل التخمين.
   final String? detail;
@@ -80,6 +89,9 @@ class ZteClient {
 
   /// موديل الراوتر كما قرأه التطبيق من الراوتر، لو متاح.
   String? model;
+
+  /// آخر تبادل مع الراوتر (كود الرد والعنوان) للعرض في «تفاصيل تقنية».
+  String? lastExchange;
 
   /// أي كتابة مسموحة بس لو الإصدار معروف ومطابق تمامًا، وفي النسخة دي
   /// مفيش أي كتابة أصلاً.
@@ -249,6 +261,8 @@ class ZteClient {
           detail: why + ' · ' + target,
         );
       }
+      lastExchange = request.method + ' ' + request.url.toString() + ' → HTTP ' +
+          streamed.statusCode.toString() + ' (تحويل إلى ' + next.toString() + ')';
       SecurityDiagnostics.recordFollowedRedirect(
         next.host + ':' + next.port.toString() + next.path,
       );
@@ -260,6 +274,8 @@ class ZteClient {
 
     final http.Response response = await http.Response.fromStream(streamed);
     _storeCookies(response);
+    lastExchange = request.method + ' ' + request.url.toString() + ' → HTTP ' +
+        response.statusCode.toString();
     return response;
   }
 
@@ -333,6 +349,7 @@ class ZteClient {
       throw ZteException('الراوتر مش بيرد على العنوان ده.', detail: e.toString());
     }
     _sessionToken = _findSessionToken(page);
+    model = _findModel(page) ?? model;
 
     // بنقرأ الطريقة اللي الراوتر بيعلنها، مش بنفترضها.
     final bool rsaAdvertised = await _routerAdvertisesRsa();
@@ -348,7 +365,10 @@ class ZteClient {
     );
     final String token = _xmlText(tokenXml);
     if (token.isEmpty) {
-      throw ZteException('الراوتر مرجّعش توكن الدخول. جرّب تاني بعد شوية.');
+      throw ZteException(
+        'الراوتر مرجّعش توكن الدخول. جرّب تاني بعد شوية.',
+        detail: 'توكن الدخول فاضي · ' + (lastExchange ?? ''),
+      );
     }
 
     final String hash = sha256.convert(utf8.encode('$password$token')).toString();
@@ -361,11 +381,16 @@ class ZteClient {
 
     if (!_loginSucceeded(resp)) {
       _loginFailures += 1;
+      final String routerSay = _xmlText(resp);
       throw ZteException(
         lockout
-            ? 'الباسورد غلط. الراوتر قفل المحاولات دلوقتي، استنى دقيقة.'
-            : 'الباسورد غلط، جرّب تاني.',
+            ? 'الباسورد غلط. الراوتر قفل المحاولات دلوقتي، استنى دقيقة وجرّب تاني.'
+            : 'الباسورد غلط. الراوتر موجود ورد، بس رفض الباسورد.',
         locked: lockout,
+        authFailure: true,
+        detail: 'POST /?_type=loginData&_tag=login_entry → ' +
+            (lastExchange ?? '') +
+            (routerSay.isEmpty ? '' : ' · رد الراوتر: ' + routerSay),
       );
     }
     _loginFailures = 0;
@@ -411,6 +436,20 @@ class ZteClient {
       } catch (_) {}
     }
     return t.contains('SUCC');
+  }
+
+  /// بيقرا موديل الراوتر من صفحة الدخول (زي ZXHN H188A)، لو مكتوب فيها.
+  String? _findModel(String html) {
+    final RegExpMatch? m = RegExp(
+      r'(ZXHN|ZXV10|ZXDSL|ZTE)\s*[-]?\s*([A-Za-z0-9]{2,12})',
+    ).firstMatch(html);
+    if (m != null) return (m.group(1)! + ' ' + m.group(2)!).trim();
+    final RegExpMatch? title = RegExp(r'<title>([^<]{2,80})</title>').firstMatch(html);
+    if (title != null) {
+      final String t = title.group(1)!.trim();
+      if (t.isNotEmpty) return t;
+    }
+    return null;
   }
 
   String? _findSessionToken(String html) {

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -21,6 +23,52 @@ class _RawScreenState extends State<RawScreen> {
 
   bool _busy = false;
   ProbeResult? _result;
+
+  static const MethodChannel _channel = MethodChannel('router_control/system');
+
+  /// بيحفظ صفحة الراوتر الرئيسية كملف ويشاركها.
+  Future<void> _saveHomePage() async {
+    final String html = widget.client.homeHtml;
+    if (html.isEmpty) {
+      _snack('لسه مفيش صفحة متقراة. افتح تاب الأجهزة الأول أو استنى التحديث.');
+      return;
+    }
+    try {
+      final String path = Directory.systemTemp.path + '/router_home_page.html';
+      final File f = File(path);
+      await f.writeAsString(html);
+      String shared = '';
+      try {
+        final String? r = await _channel.invokeMethod<String>('shareFile', <String, String>{
+          'path': path,
+          'mime': 'text/html',
+        });
+        shared = r ?? '';
+      } catch (_) {
+        shared = '';
+      }
+      _snack('اتحفظت: ' + path + (shared.isEmpty ? '' : ' · ' + shared));
+    } catch (e) {
+      _snack('مقدرناش نحفظ الملف: ' + e.toString());
+    }
+  }
+
+  Future<void> _copyHints() async {
+    final List<String> lines = <String>[
+      ...widget.client.deviceProbe,
+      if (widget.client.pagePaths.isNotEmpty) '--- مسارات من الصفحة ---',
+      ...widget.client.pagePaths,
+      if (widget.client.pageHints.isNotEmpty) '--- مقتطفات ---',
+      ...widget.client.pageHints,
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    _snack('اتنسخ.');
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
 
   static const List<String> _candidates = <String>[
     'accessdev_ssiddev_lua.lua',
@@ -75,6 +123,58 @@ class _RawScreenState extends State<RawScreen> {
           const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
           const SizedBox(height: 6),
           const Text('الأسماء والماكات والباسوردات وأرقام الأجهزة بتتشال تلقائيًا من العرض، فمفيش بيانات شخصية تطلع في صورة.'),
+          const SizedBox(height: 8),
+          Card(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('قراءة الصفحة الرئيسية', style: TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  if (widget.client.deviceProbe.isNotEmpty)
+                    SelectableText(
+                      widget.client.deviceProbe.join('\n'),
+                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                    ),
+                  if (widget.client.pagePaths.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('مسارات مقترحة من الصفحة:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(
+                      widget.client.pagePaths.join('\n'),
+                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                    ),
+                  ],
+                  if (widget.client.pageHints.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('مقتطفات من الصفحة الرئيسية:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(
+                      widget.client.pageHints.join('\n\n'),
+                      style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _saveHomePage,
+                          icon: const Icon(Icons.save_alt),
+                          label: const Text('احفظ صفحة الراوتر'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: _copyHints,
+                        child: const Text('انسخ'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
           if (SecurityDiagnostics.events.isNotEmpty)
             Card(

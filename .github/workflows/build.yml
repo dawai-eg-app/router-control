@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.29 release after all checks pass
+        description: Publish v0.1.30 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.29
-      APP_BUILD_NUMBER: 29
+      APP_VERSION: 0.1.30
+      APP_BUILD_NUMBER: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,9 +79,11 @@ jobs:
           import android.net.Network
           import android.net.wifi.WifiManager
           import android.provider.Settings
+          import androidx.core.content.FileProvider
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
+          import java.io.File
           import java.net.Inet4Address
 
           class MainActivity : FlutterActivity() {
@@ -100,6 +102,32 @@ jobs:
                                   } catch (e: Exception) {
                                       result.success(false)
                                   }
+                              }
+                              "shareFile" -> {
+                                  var answer = ""
+                                  try {
+                                      val path = call.argument<String>("path")
+                                      val mime = call.argument<String>("mime") ?: "text/plain"
+                                      if (path != null) {
+                                          val f = File(path)
+                                          if (f.exists()) {
+                                              val uri = FileProvider.getUriForFile(
+                                                  this,
+                                                  packageName + ".fileprovider",
+                                                  f
+                                              )
+                                              val send = Intent(Intent.ACTION_SEND)
+                                              send.type = mime
+                                              send.putExtra(Intent.EXTRA_STREAM, uri)
+                                              send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                              startActivity(Intent.createChooser(send, "مشاركة الملف"))
+                                              answer = "اتفتح اختيار المشاركة"
+                                          }
+                                      }
+                                  } catch (e: Exception) {
+                                      answer = ""
+                                  }
+                                  result.success(answer)
                               }
                               else -> result.notImplemented()
                           }
@@ -136,6 +164,15 @@ jobs:
               }
           }'''
           open(p, 'w', encoding='utf-8').write(kt)
+          xml = 'android/app/src/main/res/xml'
+          os.makedirs(xml, exist_ok=True)
+          open(xml + '/file_paths.xml', 'w', encoding='utf-8').write(
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<paths>\n'
+              '    <cache-path name="cache" path="."/>\n'
+              '    <files-path name="files" path="."/>\n'
+              '</paths>\n'
+          )
           m = 'android/app/src/main/AndroidManifest.xml'
           s = open(m, encoding='utf-8').read()
           if 'ACCESS_NETWORK_STATE' not in s:
@@ -145,8 +182,19 @@ jobs:
                                 '<uses-permission android:name="android.permission.INTERNET"/>\n    ' + perm, 1)
               else:
                   s = s.replace('<application', perm + '\n    <application', 1)
+          if 'fileprovider' not in s:
+              provider = ('        <provider\n'
+                          '            android:name="androidx.core.content.FileProvider"\n'
+                          '            android:authorities="${applicationId}.fileprovider"\n'
+                          '            android:exported="false"\n'
+                          '            android:grantUriPermissions="true">\n'
+                          '            <meta-data\n'
+                          '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                          '                android:resource="@xml/file_paths" />\n'
+                          '        </provider>\n')
+              s = s.replace('</application>', provider + '    </application>', 1)
           open(m, 'w', encoding='utf-8').write(s)
-          print('android gateway bridge patched')
+          print('android bridge + file provider patched')
           PY
 
       - name: Dependencies
@@ -254,9 +302,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.29
-          name: v0.1.29
+          tag_name: v0.1.30
+          name: v0.1.30
           body: |
+            مشاركة الصفحة: زرار «احفظ صفحة الراوتر» في شاشة فحص الراوتر بيحفظ HTML الصفحة الرئيسية ويشاركه، والمقتطفات والمسارات بقت في نفس الشاشة فوق.
             صفحات الراوتر: التطبيق بقى يستخدم أسماء صفحات الراوتر نفسه (accessdev_ssiddev_lua / accessdev_landevs_lua / wlan_status_lua / wlan_ssid_status_lua / accessdev_statistics_lua / traffic_statistics_lua و status_lua / devinfo_lua) عن طريق menuData بالجلسة والتوكن، وكل محاولة بتتسجل بكودها وIF_ERRORSTR.
             الجلسة على https: لو الراوتر حوّل لأي https على 443، الجلسة كلها بتتحول لـhttps والكوكي بتتبعت لنفس الأصل.
             الصفحة الرئيسية: التطبيق بيستخرج من الـHTML نفسه مسارات nextpage= و_tag= والمقتطفات اللي فيها AccessDev/MACAddress/nextpage/ajax ويعرضها في تاب الأجهزة.

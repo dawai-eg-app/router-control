@@ -737,6 +737,9 @@ class ZteClient {
   /// مسارات مقترحة مستخرجة من الصفحة نفسها (nextpage / _tag / .lua).
   List<String> pagePaths = <String>[];
 
+  /// آخر HTML للصفحة الرئيسية، عشان نقدر نحفظه ونبعته للمراجعة.
+  String homeHtml = '';
+
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[
     '?_type=menuData&_tag=status_lua.lua',
@@ -913,6 +916,7 @@ class ZteClient {
         deviceProbe.add('GET / · HTTP ' + res.statusCode.toString() + ' · صفحة دخول (السيشن مش داخل)');
         return const <RouterDevice>[];
       }
+      homeHtml = body;
       _collectPageHints(body);
       final List<RouterDevice> found = parseDeviceHtml(body);
       final int rows = RegExp(

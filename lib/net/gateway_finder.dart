@@ -56,6 +56,8 @@ class GatewayFinder {
       client = HttpClient()..connectionTimeout = connectTimeout;
       final HttpClientRequest req =
           await client.getUrl(Uri.parse('http://$ip/')).timeout(connectTimeout);
+      // من غير متابعة تحويل: أي رد من الراوتر (حتى 302) معناه إنه موجود.
+      req.followRedirects = false;
       final HttpClientResponse res = await req.close().timeout(readTimeout);
       await res.drain<void>().timeout(readTimeout);
       return '';

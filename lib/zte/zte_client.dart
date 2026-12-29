@@ -27,6 +27,7 @@ class SecurityDiagnostics {
 
   static void recordBlockedAddress() => _record('اترفض عنوان غير محلي قبل الاتصال.');
   static void recordBlockedRedirect() => _record('اترفض تحويل HTTP قبل متابعة الاتصال.');
+  static void recordFollowedRedirect(String where) => _record('اتبع تحويل محلي إلى: ' + where);
   static void recordBlockedWrite() => _record('اترفضت محاولة كتابة إعدادات؛ الكتابة مقفولة في هذا الإصدار.');
 
   static void _record(String message) {
@@ -107,6 +108,17 @@ class ZteClient {
     return address.address;
   }
 
+  /// هل العنوان IPv4 خاص (RFC1918)؟
+  static bool isPrivateIpv4(String host) {
+    final InternetAddress? a = InternetAddress.tryParse(host);
+    if (a == null || a.type != InternetAddressType.IPv4) return false;
+    final List<int> o = a.rawAddress;
+    if (o.length != 4) return false;
+    return o[0] == 10 ||
+        (o[0] == 192 && o[1] == 168) ||
+        (o[0] == 172 && o[1] >= 16 && o[1] <= 31);
+  }
+
   bool _isAllowedUri(Uri uri) {
     try {
       return uri.scheme == 'http' &&
@@ -155,8 +167,19 @@ class ZteClient {
     }
   }
 
-  Future<http.Response> _send(http.Request request, Duration timeout, {int depth = 0}) async {
-    if (!_isAllowedUri(request.url)) {
+  Future<http.Response> _send(
+    http.Request request,
+    Duration timeout, {
+    int depth = 0,
+    bool followLocal = false,
+  }) async {
+    final bool targetOk = followLocal
+        ? (request.url.scheme == 'http' &&
+            request.url.port == 80 &&
+            isPrivateIpv4(request.url.host) &&
+            request.url.userInfo.isEmpty)
+        : _isAllowedUri(request.url);
+    if (!targetOk) {
       SecurityDiagnostics.recordBlockedAddress();
       throw ZteException('اترفض الطلب: الاتصال مسموح بعنوان IPv4 خاص فقط.', securityBlocked: true);
     }
@@ -174,20 +197,25 @@ class ZteClient {
         return http.Response('', streamed.statusCode);
       }
       final Uri next = request.url.resolve(location.trim());
-      final bool sameHost = next.host == request.url.host &&
-          next.port == request.url.port &&
-          next.scheme == 'http';
-      if (!sameHost || depth >= 3 || request.method != 'GET') {
+      final bool okTarget = next.scheme == 'http' &&
+          next.port == 80 &&
+          isPrivateIpv4(next.host) &&
+          next.userInfo.isEmpty;
+      if (!okTarget || depth >= 3 || request.method != 'GET') {
         SecurityDiagnostics.recordBlockedRedirect();
         throw ZteException(
-          'الراوتر طلب تحويل لجهاز أو منفذ تاني؛ التطبيق رفض التحويل.',
+          'الراوتر طلب تحويل لوجهة مش مسموحة؛ التطبيق رفض التحويل.',
           securityBlocked: true,
+          detail: 'الوجهة: ' + next.scheme + '://' + next.host + ':' + next.port.toString() + next.path,
         );
       }
+      SecurityDiagnostics.recordFollowedRedirect(
+        next.host + ':' + next.port.toString() + next.path,
+      );
       final http.Request again = http.Request('GET', next)
         ..headers.addAll(request.headers)
         ..followRedirects = false;
-      return _send(again, timeout, depth: depth + 1);
+      return _send(again, timeout, depth: depth + 1, followLocal: true);
     }
 
     final http.Response response = await http.Response.fromStream(streamed);

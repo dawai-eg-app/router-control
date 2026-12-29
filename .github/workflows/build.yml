@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.13 release after all checks pass
+        description: Publish v0.1.14 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.13
-      APP_BUILD_NUMBER: 13
+      APP_VERSION: 0.1.14
+      APP_BUILD_NUMBER: 14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,9 +166,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.13
-          name: v0.1.13
+          tag_name: v0.1.14
+          name: v0.1.14
           body: |
+            التحويل: بقى مقبول لـGET لعنوان IPv4 خاص على المنفذ 80 بحد ٣ خطوات، والوجهة بتتسجل في التشخيص. أي عنوان خارجي أو منفذ تاني أو POST لسه مرفوض.
+            فحص العنوان: بقى مبيتبعش التحويل، فأي رد من الراوتر (حتى 302) بيتحسب إنه موجود.
             اكتشاف العنوان: مهلة ١٥ ثانية للاتصال و٢٠ للقراءة، ومحاولتين لكل عنوان، وآخر عنوان شغال بيتجرب الأول، وكل محاولة فاشلة بتسجل نص خطئها.
             شاشة الخطأ بقت تعرض نص الاستثناء الحقيقي والعنوان والمنفذ اللي اتجربوا، عشان نعرف سبب فشل الاتصال من غير تخمين.
             اكتشاف العنوان: بقى بيجرب العناوين الشائعة (192.168.1.1 و192.168.0.1 و192.168.8.1 و192.168.100.1 وغيرها) حتى لو قراءة شبكة الموبايل رجعت فاضية، وبيقول إيه اللي اتجرب لو مفيش رد.

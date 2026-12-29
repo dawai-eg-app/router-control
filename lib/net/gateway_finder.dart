@@ -26,9 +26,17 @@ class GatewayFinder {
   /// آخر عناوين اتجربت، عشان الشاشة تقول إيه اللي حصل.
   static List<String> lastTried = <String>[];
 
-  static Future<List<String>> candidates() async {
+  /// نص آخر خطأ لكل عنوان، عشان نعرف السبب مش بس «مفيش رد».
+  static Map<String, String> lastErrors = <String, String>{};
+
+  static const Duration connectTimeout = Duration(seconds: 15);
+  static const Duration readTimeout = Duration(seconds: 20);
+  static const int attempts = 2;
+
+  static Future<List<String>> candidates({String? preferred}) async {
     final List<String> subnets = await LocalNet.privateSubnets();
     final List<String> out = <String>[];
+    if (preferred != null && preferred.isNotEmpty) out.add(preferred);
     for (final String s in subnets) {
       for (final String l in lastOctets) {
         final String ip = '$s.$l';
@@ -41,29 +49,52 @@ class GatewayFinder {
     return out;
   }
 
-  static Future<bool> answers(String ip) async {
+  /// محاولة واحدة، وبترجع نص الخطأ لو فشلت.
+  static Future<String> _attempt(String ip) async {
     HttpClient? client;
     try {
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
-      final HttpClientRequest req = await client
-          .getUrl(Uri.parse('http://$ip/'))
-          .timeout(const Duration(seconds: 3));
-      final HttpClientResponse res = await req.close().timeout(const Duration(seconds: 3));
-      await res.drain<void>().timeout(const Duration(seconds: 3));
-      return true;
-    } catch (_) {
-      return false;
+      client = HttpClient()..connectionTimeout = connectTimeout;
+      final HttpClientRequest req =
+          await client.getUrl(Uri.parse('http://$ip/')).timeout(connectTimeout);
+      final HttpClientResponse res = await req.close().timeout(readTimeout);
+      await res.drain<void>().timeout(readTimeout);
+      return '';
+    } catch (e) {
+      return e.toString();
     } finally {
       client?.close(force: true);
     }
   }
 
+  /// بيجرب العنوان مرتين قبل ما يعتبره فاشل (الراوتر بطيء في التحميل).
+  static Future<bool> answers(String ip) async {
+    String last = '';
+    for (int i = 0; i < attempts; i++) {
+      last = await _attempt(ip);
+      if (last.isEmpty) {
+        lastErrors.remove(ip);
+        return true;
+      }
+    }
+    lastErrors[ip] = last;
+    return false;
+  }
+
   /// أول عنوان بيرد. بيرجع null لو مفيش حاجة ردت.
-  static Future<String?> find() async {
-    final List<String> list = await candidates();
+  static Future<String?> find({String? preferred}) async {
+    lastErrors = <String, String>{};
+    final List<String> list = await candidates(preferred: preferred);
     lastTried = list;
     if (list.isEmpty) return null;
-    final List<Future<String?>> jobs = list.map((String ip) async {
+
+    // آخر عنوان شغال بيتجرب الأول لوحده، وبعد كده الباقي.
+    if (preferred != null && preferred.isNotEmpty) {
+      if (await answers(preferred)) return preferred;
+    }
+    final List<String> rest =
+        list.where((String ip) => ip != preferred).toList();
+    if (rest.isEmpty) return null;
+    final List<Future<String?>> jobs = rest.map((String ip) async {
       final bool ok = await answers(ip);
       return ok ? ip : null;
     }).toList();

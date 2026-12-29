@@ -53,12 +53,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       final String last = saved;
       setState(() {
         _address.text = last;
-        _discovering = false;
-        _discoveryNote = 'آخر عنوان اشتغل: ' + last;
+        _discoveryNote = 'بنجرب آخر عنوان اشتغل: ' + last;
       });
-      return;
     }
-    final String? found = await GatewayFinder.find();
+    final String? found = await GatewayFinder.find(preferred: saved);
     if (!mounted) return;
     setState(() {
       _discovering = false;
@@ -69,7 +67,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
         final List<String> tried = GatewayFinder.lastTried;
         _discoveryNote = tried.isEmpty
             ? 'ملقيناش أي شبكة على الموبايل. اتأكد إن الواي فاي شغال، أو اكتب العنوان من «خيارات متقدمة».'
-            : 'جرّبنا: ' + tried.join('، ') + ' — مفيش رد. اكتب العنوان من «خيارات متقدمة».';
+            : 'جرّبنا ' + tried.length.toString() + ' عنوان، كلهم مرتين بمهلة ١٥ ثانية: ' + tried.join('، ');
+        final Map<String, String> errs = GatewayFinder.lastErrors;
+        if (errs.isNotEmpty) {
+          final String firstIp = errs.keys.first;
+          _detail = 'آخر خطأ على ' + firstIp + ': ' + (errs[firstIp] ?? '');
+        }
       }
     });
   }

@@ -683,14 +683,21 @@ class ZteClient {
       RegExp('''sess_token\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
       RegExp('''_sessiontoken\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
     ];
-    for (final RegExp p in patterns) {
-      final RegExpMatch? m = p.firstMatch(html);
-      if (m != null && m.group(1)!.isNotEmpty) return m.group(1);
+    for (int i = 0; i < patterns.length; i++) {
+      final RegExpMatch? m = patterns[i].firstMatch(html);
+      if (m != null && m.group(1)!.isNotEmpty) {
+        tokenSource = 'نمط ' + (i + 1).toString() + ' · ' + m.group(1)!.substring(0, m.group(1)!.length < 8 ? m.group(1)!.length : 8);
+        return m.group(1);
+      }
     }
+    tokenSource = 'مفيش';
     return null;
   }
 
   /// توكن مختصر للعرض في التشخيص (أول ٦ حروف بس).
+  String get tokenShort =>
+      _sessionToken == null ? 'مفيش' : _sessionToken!.substring(0, _sessionToken!.length < 8 ? _sessionToken!.length : 8);
+
   String get tokenHint => _sessionToken == null
       ? 'مفيش'
       : _sessionToken!.substring(0, _sessionToken!.length < 6 ? _sessionToken!.length : 6);
@@ -762,6 +769,12 @@ class ZteClient {
 
   /// آخر HTML للصفحة الرئيسية، عشان نقدر نحفظه ونبعته للمراجعة.
   String homeHtml = '';
+
+  /// أجسام الردود الخام اللي فيها خطأ، زي ما هي، للعرض والتشخيص.
+  List<String> rawBodies = <String>[];
+
+  /// اسم المتغير اللي اتاخد منه توكن الجلسة.
+  String tokenSource = 'مفيش';
 
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[
@@ -905,6 +918,8 @@ class ZteClient {
     pageHints = <String>[];
     pagePaths = <String>[];
     for (final String needle in <String>[
+      'URL =',
+      'URL=',
       'nextpage=',
       'AccessDev',
       'MACAddress',
@@ -1177,6 +1192,9 @@ class ZteClient {
         final String body = await menuData(tag: tag, instId: obj);
         final List<Map<String, String>> rows = parseInstances(body);
         final String err = errorStr(body);
+        if (err.isNotEmpty && !rawBodies.contains(body) && rawBodies.length < 4) {
+          rawBodies.add(tag + ': ' + body);
+        }
         deviceProbe.add(
           tag + (obj == null ? '' : ' (_InstID=' + obj + ')') +
               ' · HTTP 200 · ' + body.length.toString() + ' حرف · صفوف: ' +

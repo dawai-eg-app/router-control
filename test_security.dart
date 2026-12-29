@@ -75,7 +75,7 @@ void main() {
     expect(result.ok, isFalse);
     expect(result.body, contains('رفض التحويل'));
     expect(requests.last.followRedirects, isFalse);
-    expect(requests, hasLength(7));
+    expect(requests, hasLength(8));
     expect(requests.every((http.Request request) => request.url.host == '192.168.1.1'), isTrue);
     expect(SecurityDiagnostics.events.last, contains('تحويل HTTP'));
     client.close();

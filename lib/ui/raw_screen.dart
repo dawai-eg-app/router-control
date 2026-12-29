@@ -165,6 +165,23 @@ class _RawScreenState extends State<RawScreen> {
                       style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  Text('توكن الجلسة: ' + widget.client.tokenShort,
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  Text('مصدره: ' + widget.client.tokenSource,
+                      style: const TextStyle(fontSize: 11)),
+                  if (widget.client.rawBodies.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('رد الراوتر الخام (زي ما هو):',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    ...widget.client.rawBodies.map((String body) => Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: SelectableText(
+                            body,
+                            style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                          ),
+                        )),
+                  ],
                   if (widget.client.pageHints.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 8),
                     const Text('مقتطفات من الصفحة الرئيسية:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),

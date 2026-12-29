@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.32 release after all checks pass
+        description: Publish v0.1.33 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.32
-      APP_BUILD_NUMBER: 32
+      APP_VERSION: 0.1.33
+      APP_BUILD_NUMBER: 33
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -302,8 +302,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.32
-          name: v0.1.32
+          tag_name: v0.1.33
+          name: v0.1.33
           body: |
             التوكن: التطبيق بيستخرج _sessionTOKEN من صفحة الدخول ومن الصفحة بعد الدخول (بصيغ متعددة) وبيبعته في كل ajax كباراميتر وكهيدر، وبيعرض أول ٦ حروف منه وكوكيز الجلسة وجسم الرد في التشخيص.
             مشاركة الصفحة: زرار «احفظ صفحة الراوتر» في شاشة فحص الراوتر بيحفظ HTML الصفحة الرئيسية ويشاركه، والمقتطفات والمسارات بقت في نفس الشاشة فوق.

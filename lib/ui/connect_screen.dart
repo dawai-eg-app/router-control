@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../net/local_net.dart';
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
 
@@ -16,9 +18,12 @@ class _ConnectScreenState extends State<ConnectScreen> {
   final TextEditingController _user = TextEditingController(text: 'admin');
   final TextEditingController _password = TextEditingController();
 
+  final FlutterSecureStorage _store = const FlutterSecureStorage();
+
   bool _busy = false;
   bool _advanced = false;
   bool _locked = false;
+  bool _offerOtherAddress = false;
   String? _error;
   ZteClient? _client;
   String _clientAddress = '';
@@ -48,6 +53,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       }
       final ZteClient client = _client!;
       await client.login(username: _user.text.trim(), password: _password.text);
+      try {
+        await _store.write(key: 'last_network_prefix', value: LocalNet.subnetOf(address));
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).push(
         MaterialPageRoute<void>(builder: (_) => HomeScreen(client: client)),
@@ -60,14 +68,106 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (e) {
       if (!mounted) return;
       final bool locked = e is ZteException && e.locked;
-      setState(() {
-        _error = e.toString();
-        _locked = locked || (_client?.lockout ?? false);
-      });
+      if (locked) {
+        setState(() {
+          _error = e.toString();
+          _locked = true;
+          _offerOtherAddress = false;
+        });
+      } else {
+        await _diagnoseFailure(_address.text.trim());
+      }
     } finally {
       _password.clear();
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// بيفرّق بين: مش على شبكة البيت خالص، أو على شبكة البيت والراوتر مش بيرد.
+  Future<void> _diagnoseFailure(String rawAddress) async {
+    String address = rawAddress;
+    try {
+      address = ZteClient.normalizeRouterIpv4(rawAddress);
+    } catch (_) {}
+    final List<String> subnets = await LocalNet.privateSubnets();
+    final String target = LocalNet.subnetOf(address);
+    String? lastPrefix;
+    try {
+      lastPrefix = await _store.read(key: 'last_network_prefix');
+    } catch (_) {}
+    if (!mounted) return;
+
+    if (subnets.isEmpty) {
+      setState(() {
+        _offerOtherAddress = false;
+        _error = 'إنت مش متصل بشبكة البيت. التطبيق مش شايف أي شبكة محلية على الموبايل. '
+            'فعّل الواي فاي واتصل بشبكة البيت، وبعدها جرّب تاني.';
+      });
+      return;
+    }
+
+    if (target.isNotEmpty && !subnets.contains(target)) {
+      final String now = subnets.map((String s) => '$s.x').join(' أو ');
+      final bool differentFromLast = lastPrefix != null &&
+          lastPrefix.isNotEmpty &&
+          !subnets.contains(lastPrefix);
+      setState(() {
+        _offerOtherAddress = true;
+        _error = 'إنت على شبكة تانية، مش الشبكة اللي فيها الراوتر $address.\n'
+            'شبكتك الحالية: $now.'
+            '${differentFromLast ? '\nودي مش زي آخر شبكة اتصلت منها ($lastPrefix.x).' : ''}'
+            '\nاتصل بشبكة البيت، أو جرّب عنوان الراوتر في الشبكة اللي انت عليها.';
+      });
+      return;
+    }
+
+    setState(() {
+      _offerOtherAddress = true;
+      _error = 'الراوتر مش بيرد على $address. الموبايل على نفس الشبكة ($target.x)، '
+          'بس العنوان ده مش بيرد. اتأكد من العنوان من لابل الراوتر، أو جرّب عنوان تاني.';
+    });
+  }
+
+  Future<void> _pickOtherAddress() async {
+    final List<String> subnets = await LocalNet.privateSubnets();
+    final String guess = subnets.isEmpty ? '192.168.1' : subnets.first;
+    final List<String> options = <String>[
+      '$guess.1',
+      '192.168.1.1',
+      '192.168.0.1',
+      '192.168.8.1',
+      '192.168.100.1',
+    ];
+    final List<String> unique = <String>[];
+    for (final String o in options) {
+      if (!unique.contains(o)) unique.add(o);
+    }
+    if (!mounted) return;
+    final String? picked = await showDialog<String>(
+      context: context,
+      builder: (BuildContext ctx) => SimpleDialog(
+        title: const Text('جرّب عنوان تاني'),
+        children: <Widget>[
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text(
+              'العنوان بيتكتب من لابل الراوتر. دي العناوين الشائعة على شبكتك:',
+              style: TextStyle(fontSize: 12),
+            ),
+          ),
+          ...unique.map((String o) => SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, o),
+                child: Text(o),
+              )),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _address.text = picked;
+      _error = null;
+      _offerOtherAddress = false;
+    });
   }
 
   @override
@@ -143,6 +243,14 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ),
                       child: Text(_error!, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
                     ),
+                    if (_offerOtherAddress) ...<Widget>[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: _pickOtherAddress,
+                        icon: const Icon(Icons.swap_horiz),
+                        label: const Text('جرّب عنوان تاني'),
+                      ),
+                    ],
                   ],
                   const SizedBox(height: 16),
                   FilledButton(

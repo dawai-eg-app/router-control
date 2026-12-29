@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.18 release after all checks pass
+        description: Publish v0.1.19 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.18
-      APP_BUILD_NUMBER: 18
+      APP_VERSION: 0.1.19
+      APP_BUILD_NUMBER: 19
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -252,9 +252,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.18
-          name: v0.1.18
+          tag_name: v0.1.19
+          name: v0.1.19
           body: |
+            الدخول: بقى بيدعم صيغتين لراوترات ZTE — واجهة loginData الحديثة، وفورم Frm_Logintoken القديم — وبيختار من صفحة الدخول نفسها، محاولة واحدة بس. و«تفاصيل تقنية» بقت تكتب كود الرد، وهل لقينا توكن، وأسماء حقول الفورم، ورد الراوتر.
             التصنيف: بقى بيفرّق بين «مش قادر يوصل» و«وصل والراوتر رفض الباسورد» و«دخل». لو الباسورد غلط بيقول كده، وبيكتب كود الرد والعنوان والموديل في التفاصيل التقنية.
             العنوان: التطبيق بيقرا بوابة الواي فاي من أندرويد الأول، وبعدها آخر عنوان شغال، وبعدها قايمة العناوين المعروفة (فيها 192.168.100.1 لراوترات الفيبر) على المنافذ 80 و443 و8080، والعنوان ظاهر وقابل للتعديل قبل الدخول.
             الشهادة: التطبيق بقى يقبل شهادة الراوتر المحلية (self-signed) للعناوين الخاصة بس، وبيقبل تحويل لـhttps على 443 لعنوان محلي. أي عنوان عام لسه مرفوض.

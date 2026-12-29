@@ -93,6 +93,9 @@ class ZteClient {
   /// آخر تبادل مع الراوتر (كود الرد والعنوان) للعرض في «تفاصيل تقنية».
   String? lastExchange;
 
+  /// خطوات الدخول كما حصلت فعلًا، للعرض في «تفاصيل تقنية».
+  List<String> loginTrace = <String>[];
+
   /// أي كتابة مسموحة بس لو الإصدار معروف ومطابق تمامًا، وفي النسخة دي
   /// مفيش أي كتابة أصلاً.
   bool get writesAllowed => false;
@@ -299,6 +302,26 @@ class ZteClient {
   Future<String> _post(String pathAndQuery, Map<String, String> body) async {
     final Uri uri = _requestUri(pathAndQuery);
     const Set<String> loginFields = <String>{'action', 'Username', 'Password', '_sessionTOKEN'};
+    const Set<String> formLoginFields = <String>{
+      'action',
+      'Frm_Username',
+      'Frm_Password',
+      'Frm_Logintoken',
+    };
+    final bool isFormLogin = uri.path == '/' &&
+        uri.queryParameters.isEmpty &&
+        body['action'] == 'login' &&
+        body['Frm_Username']?.isNotEmpty == true &&
+        body['Frm_Password']?.isNotEmpty == true &&
+        body.keys.every(formLoginFields.contains);
+    if (isFormLogin) {
+      final http.Request formRequest = http.Request('POST', uri)
+        ..headers.addAll(_headers)
+        ..headers['Content-Type'] = 'application/x-www-form-urlencoded'
+        ..bodyFields = body
+        ..followRedirects = false;
+      return (await _send(formRequest, const Duration(seconds: 15))).body;
+    }
     final bool isLoginOnly = uri.path == '/' &&
         uri.queryParameters['_type'] == 'loginData' &&
         uri.queryParameters['_tag'] == 'login_entry' &&
@@ -351,6 +374,22 @@ class ZteClient {
     _sessionToken = _findSessionToken(page);
     model = _findModel(page) ?? model;
 
+    loginTrace = <String>[];
+    loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
+    loginTrace.add('توكن السيشن (_sessionTOKEN): ' + (_sessionToken == null ? 'مفيش' : 'موجود'));
+    final String? formToken = _findFormToken(page);
+    loginTrace.add('توكن الفورم (Frm_Logintoken): ' + (formToken == null ? 'مفيش' : 'موجود'));
+    final List<String> fieldNames = _formFieldNames(page);
+    if (fieldNames.isNotEmpty) loginTrace.add('حقول الصفحة: ' + fieldNames.join(', '));
+    if (model != null) loginTrace.add('الموديل من الصفحة: ' + model!);
+
+    // طريقة الدخول بتتحدد من الصفحة نفسها: فورم Frm_Logintoken = ZTE القديم،
+    // غير كده = واجهة loginData الحديثة. محاولة واحدة بس، عشان الراوتر بيقفل.
+    if (formToken != null && _sessionToken == null) {
+      await _formLogin(username: username, password: password, formToken: formToken);
+      return;
+    }
+
     // بنقرأ الطريقة اللي الراوتر بيعلنها، مش بنفترضها.
     final bool rsaAdvertised = await _routerAdvertisesRsa();
     if (rsaAdvertised) {
@@ -379,7 +418,10 @@ class ZteClient {
       if (_sessionToken != null) '_sessionTOKEN': _sessionToken!,
     });
 
-    if (!_loginSucceeded(resp)) {
+    loginTrace.add('POST login_entry → ' + (lastExchange ?? 'من غير كود رد'));
+    loginTrace.add('رد الدخول: ' + _snippet(resp));
+    final bool modernOk = _loginSucceeded(resp) || await _verifyLoggedIn();
+    if (!modernOk) {
       _loginFailures += 1;
       final String routerSay = _xmlText(resp);
       throw ZteException(
@@ -388,9 +430,7 @@ class ZteClient {
             : 'الباسورد غلط. الراوتر موجود ورد، بس رفض الباسورد.',
         locked: lockout,
         authFailure: true,
-        detail: 'POST /?_type=loginData&_tag=login_entry → ' +
-            (lastExchange ?? '') +
-            (routerSay.isEmpty ? '' : ' · رد الراوتر: ' + routerSay),
+        detail: _traceDetail(routerSay.isEmpty ? resp : routerSay),
       );
     }
     _loginFailures = 0;
@@ -436,6 +476,94 @@ class ZteClient {
       } catch (_) {}
     }
     return t.contains('SUCC');
+  }
+
+  /// بيبعت الدخول بصيغة ZTE القديمة: فورم Frm_* + base64(SHA-256(باسورد+توكن)).
+  Future<void> _formLogin({
+    required String username,
+    required String password,
+    required String formToken,
+  }) async {
+    final String hash = sha256.convert(utf8.encode('$password$formToken')).toString();
+    final String encoded = base64Encode(utf8.encode(hash));
+    final String resp = await _post('/', <String, String>{
+      'action': 'login',
+      'Frm_Username': username,
+      'Frm_Password': encoded,
+      'Frm_Logintoken': formToken,
+    });
+    loginTrace.add('POST / (فورم Frm_*) → ' + (lastExchange ?? 'من غير كود رد'));
+    loginTrace.add('رد الدخول: ' + _snippet(resp));
+    final bool ok = _loginSucceeded(resp) || await _verifyLoggedIn();
+    if (!ok) {
+      _loginFailures += 1;
+      throw ZteException(
+        lockout
+            ? 'الراوتر رفض الدخول وقفل المحاولات. استنى دقيقة وجرّب تاني.'
+            : 'الراوتر رفض الباسورد أو طريقة الدخول.',
+        locked: lockout,
+        authFailure: true,
+        detail: _traceDetail(resp),
+      );
+    }
+    _loginFailures = 0;
+    _loggedIn = true;
+  }
+
+  /// بعد الدخول بنتأكد بقراءة صفحة محمية، مش بالاعتماد على شكل الرد.
+  Future<bool> _verifyLoggedIn() async {
+    try {
+      final String body = await _get(
+        '/?_type=menuData&_tag=devinfo_lua.lua&_=${DateTime.now().millisecondsSinceEpoch}',
+      );
+      final String t = body.toLowerCase();
+      if (t.contains('frm_logintoken') || t.contains('login_entry')) return false;
+      return body.contains('<ajax_response_xml_root') ||
+          body.contains('OBJ_') ||
+          body.contains('Instance');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _snippet(String raw) {
+    final String t = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length <= 160 ? t : t.substring(0, 160) + '…';
+  }
+
+  String _traceDetail(String routerSay) {
+    final List<String> parts = <String>[...loginTrace];
+    if (lastExchange != null) parts.add('آخر تبادل: ' + lastExchange!);
+    final String say = _snippet(routerSay);
+    if (say.isNotEmpty) parts.add('رد الراوتر: ' + say);
+    if (model != null) parts.add('الموديل: ' + model!);
+    return parts.join('\n');
+  }
+
+  /// توكن الفورم في واجهة ZTE القديمة.
+  String? _findFormToken(String html) {
+    final RegExpMatch? m = RegExp(
+      '''name=["']Frm_Logintoken["'][^>]*value=["']([^"']*)["']''',
+      caseSensitive: false,
+    ).firstMatch(html);
+    if (m != null && m.group(1)!.isNotEmpty) return m.group(1);
+    final RegExpMatch? m2 = RegExp(
+      r'''Frm_Logintoken["']?\s+value=["']([^"']+)["']''',
+      caseSensitive: false,
+    ).firstMatch(html);
+    return (m2 == null || m2.group(1)!.isEmpty) ? null : m2.group(1);
+  }
+
+  /// أسماء حقول الفورم في صفحة الدخول (أسماء بس، من غير أي قيم).
+  List<String> _formFieldNames(String html) {
+    final List<String> out = <String>[];
+    for (final RegExpMatch m
+        in RegExp('''name=["']([A-Za-z0-9_]{2,32})["']''').allMatches(html)) {
+      final String n = m.group(1)!;
+      if (!out.contains(n)) out.add(n);
+      if (out.length >= 12) break;
+    }
+    return out;
   }
 
   /// بيقرا موديل الراوتر من صفحة الدخول (زي ZXHN H188A)، لو مكتوب فيها.

@@ -340,10 +340,19 @@ class ZteClient {
     };
     final bool isFormLogin = uri.path == '/' &&
         uri.queryParameters.isEmpty &&
-        body['action'] == 'login' &&
-        body['Frm_Username']?.isNotEmpty == true &&
-        body['Frm_Password']?.isNotEmpty == true &&
-        body.keys.every(formLoginFields.contains);
+        ((body['action'] == 'login' &&
+                body['Frm_Username']?.isNotEmpty == true &&
+                body['Frm_Password']?.isNotEmpty == true &&
+                body.keys.every(formLoginFields.contains)) ||
+            (body['Action'] == 'Login' &&
+                body['Username']?.isNotEmpty == true &&
+                body['Password']?.isNotEmpty == true &&
+                body.keys.every(<String>{
+                  'Action',
+                  'Username',
+                  'Password',
+                  '_sessionTOKEN',
+                }.contains)));
     if (isFormLogin) {
       final http.Request formRequest = http.Request('POST', uri)
         ..headers.addAll(_headers)
@@ -453,6 +462,12 @@ class ZteClient {
     loginTrace = <String>[];
     loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
     loginTrace.add('توكن السيشن من الصفحة: ' + tokenHint);
+    if (page.toLowerCase().contains('captcha') || page.toLowerCase().contains('verifycode')) {
+      loginTrace.add('الصفحة فيها كابتشا/كود تحقق.');
+    }
+    if (page.contains('type="password"')) {
+      loginTrace.add('صفحة الدخول فيها خانة باسورد.');
+    }
     final String? formToken = _findFormToken(page);
     loginTrace.add('توكن الفورم (Frm_Logintoken): ' + (formToken == null ? 'مفيش' : 'موجود'));
     final List<String> fieldNames = _formFieldNames(page);
@@ -513,23 +528,59 @@ class ZteClient {
         detail: _traceDetail(routerSay.isEmpty ? resp : routerSay),
       );
     }
-    _loginFailures = 0;
-    _loggedIn = true;
     _usernameMemo = username;
     _passwordMemo = password;
-    // بعد الدخول التوكن بيتغيّر: بنقراه من الصفحة الجديدة عشان ajax يقبله.
+
+    // التحقق الحقيقي: بعد الدخول الصفحة الرئيسية مش صفحة دخول.
+    bool ok = false;
+    String after = '';
     try {
-      final String after = await _get('/');
+      after = await _get('/');
+      ok = !looksLikeLogin(after);
+      loginTrace.add('الصفحة بعد الدخول: ' + (ok ? 'مش صفحة دخول' : 'لسه صفحة دخول'));
+      loginTrace.add('كوكيز الجلسة: ' + (_cookies.isEmpty ? 'مفيش' : _cookies.keys.join(', ')));
       final String? fresh = _findSessionToken(after);
-      loginTrace.add('كوكيز الجلسة: ' +
-          (_cookies.isEmpty ? 'مفيش' : _cookies.keys.join(', ')));
       if (fresh != null) {
         _sessionToken = fresh;
         loginTrace.add('توكن بعد الدخول: ' + tokenHint);
-      } else {
-        loginTrace.add('توكن بعد الدخول: مفيش');
       }
     } catch (_) {}
+
+    if (!ok) {
+      // محاولة تانية بصيغة LuQUID القياسية: POST / بـAction=Login.
+      final String token = _sessionToken ?? '';
+      final String formHash = base64Encode(
+        utf8.encode(sha256.convert(utf8.encode('$password$token')).toString()),
+      );
+      try {
+        final String formResp = await _post('/', <String, String>{
+          'Action': 'Login',
+          'Username': username,
+          'Password': formHash,
+          if (token.isNotEmpty) '_sessionTOKEN': token,
+        });
+        loginTrace.add('POST / Action=Login → ' + (lastExchange ?? ''));
+        loginTrace.add('رد Action=Login: ' + _snippet(formResp));
+        after = await _get('/');
+        ok = !looksLikeLogin(after);
+        loginTrace.add('الصفحة بعد Action=Login: ' + (ok ? 'مش صفحة دخول' : 'لسه صفحة دخول'));
+      } catch (e) {
+        loginTrace.add('POST / Action=Login فشل: ' + _snippet(e.toString()));
+      }
+    }
+
+    if (!ok) {
+      _loggedIn = false;
+      _loginFailures += 1;
+      throw ZteException(
+        'الدخول فشل: الراوتر رجّع صفحة الدخول تاني.',
+        authFailure: true,
+        detail: _traceDetail(after),
+      );
+    }
+
+    _loginFailures = 0;
+    _loggedIn = true;
   }
 
   /// الراوتر بيعرض مفتاح عام لو الدخول بتاعه RSA.
@@ -605,17 +656,27 @@ class ZteClient {
     _loggedIn = true;
   }
 
+  /// هل الصفحة دي صفحة دخول؟
+  static bool looksLikeLogin(String html) =>
+      html.contains('type="password"') ||
+      html.contains('Frm_Password') ||
+      html.contains('_sessionTOKEN');
+
   /// بعد الدخول بنتأكد بقراءة صفحة محمية، مش بالاعتماد على شكل الرد.
   Future<bool> _verifyLoggedIn() async {
     try {
       final String body = await _get(
         '/?_type=menuData&_tag=devinfo_lua.lua&_=${DateTime.now().millisecondsSinceEpoch}',
       );
+      if (isSessionTimeout(body)) return false;
+      final String err = errorStr(body);
+      if (err.isNotEmpty && err.toUpperCase() != 'SUCC') return false;
       final String t = body.toLowerCase();
       if (t.contains('frm_logintoken') || t.contains('login_entry')) return false;
-      return body.contains('<ajax_response_xml_root') ||
-          body.contains('OBJ_') ||
-          body.contains('Instance');
+      if (body.contains('type="password"') || body.contains('Frm_Password')) return false;
+      return body.contains('OBJ_') ||
+          body.contains('Instance') ||
+          body.contains('IF_ERRORSTR>SUCC');
     } catch (_) {
       return false;
     }

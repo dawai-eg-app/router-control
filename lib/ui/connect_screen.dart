@@ -171,7 +171,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           _error = e.toString();
           _locked = true;
           _offerOtherAddress = false;
-          _detail = _technical(e is ZteException ? e.detail : null);
+          _detail = _technical(e.detail);
         });
       } else {
         await _diagnoseFailure(_address.text.trim(), e);

@@ -89,19 +89,23 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     try {
-      final devices = await widget.client.devices();
-      final line = await widget.client.lineStats();
-      final info = await widget.client.deviceInfo();
-      final Map<String, String> facts = await widget.client.readNetworkFacts();
+      // الأجهزة الأول وبعدها الباقي، عشان الواجهة ماتعلّقش على اللودر.
+      final List<RouterDevice> devices = await widget.client.devices();
       final List<String> myIps = await LocalNet.ownAddresses();
       if (!mounted) return;
       setState(() {
         _devices = devices;
+        _myIps = myIps;
+        _loading = false;
+      });
+      final line = await widget.client.lineStats();
+      final info = await widget.client.deviceInfo();
+      final Map<String, String> facts = await widget.client.readNetworkFacts();
+      if (!mounted) return;
+      setState(() {
         _line = line;
         _info = info;
         _facts = facts;
-        _myIps = myIps;
-        _loading = false;
       });
     } catch (e) {
       if (!mounted) return;

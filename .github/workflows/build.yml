@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.26 release after all checks pass
+        description: Publish v0.1.27 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.26
-      APP_BUILD_NUMBER: 26
+      APP_VERSION: 0.1.27
+      APP_BUILD_NUMBER: 27
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -254,9 +254,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.26
-          name: v0.1.26
+          tag_name: v0.1.27
+          name: v0.1.27
           body: |
+            المهلة: كل طلب صفحة بقى 8 ثواني، وعدد المسارات محدود (6 للأجهزة و4 للحالة) وبحد أقصى 25 ثانية، وإعادة الدخول الصامتة مرة واحدة في الدقيقة، والأجهزة بتظهر في الواجهة قبل ما باقي البيانات تتحمل.
             الجلسة: الكوكيز بقت تتقرا صح (مع Expires)، والطلبات بتبعت _sessionTOKEN و_=timestamp وهيدر Accept، ولو الراوتر رد SessionTimeout التطبيق بيدخل تاني مرة واحدة ويعيد الطلب، وIF_ERRORSTR بيظهر لكل مسار.
             الأجهزة (المصدر الأساسي): جدول WLAN/LAN/USB Device List في الصفحة الرئيسية بعد الدخول — بيتقرا مباشرة، وعدد صفوف الجدول بيظهر في تاب الأجهزة.
             المسارات: كل مسارات الأجهزة والحالة بقت عيلة .lua (زي ما الفيرموير بيرد)، مع كاش-باستر وإعادة محاولة، وعرض أول ٣٠٠ حرف من أول رد 200 في تاب الأجهزة.

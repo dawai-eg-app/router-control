@@ -100,6 +100,7 @@ class ZteClient {
   /// لو الراوتر قال SessionTimeout.
   String? _usernameMemo;
   String? _passwordMemo;
+  DateTime _lastRelogin = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// أي كتابة مسموحة بس لو الإصدار معروف ومطابق تمامًا، وفي النسخة دي
   /// مفيش أي كتابة أصلاً.
@@ -314,7 +315,7 @@ class ZteClient {
     final http.Request request = http.Request('GET', _requestUri(pathAndQuery))
       ..headers.addAll(_headers)
       ..followRedirects = false;
-    return (await _send(request, const Duration(seconds: 12))).body;
+    return (await _send(request, const Duration(seconds: 8))).body;
   }
 
   Future<String> _post(String pathAndQuery, Map<String, String> body) async {
@@ -390,7 +391,11 @@ class ZteClient {
   /// طلب ajax بهيدرز ZTE وتوكن السيشن، مع إعادة دخول صامتة مرة واحدة.
   Future<http.Response> _ajaxGet(String pathAndQuery) async {
     http.Response res = await _sendAjax(pathAndQuery);
-    if (isSessionTimeout(res.body) && _usernameMemo != null && _passwordMemo != null) {
+    if (isSessionTimeout(res.body) &&
+        _usernameMemo != null &&
+        _passwordMemo != null &&
+        DateTime.now().difference(_lastRelogin) > const Duration(seconds: 60)) {
+      _lastRelogin = DateTime.now();
       try {
         await login(username: _usernameMemo!, password: _passwordMemo!);
         res = await _sendAjax(pathAndQuery);
@@ -410,7 +415,7 @@ class ZteClient {
     final http.Request request = http.Request('GET', _requestUri(path))
       ..headers.addAll(_headers)
       ..followRedirects = false;
-    return _send(request, const Duration(seconds: 12));
+    return _send(request, const Duration(seconds: 8));
   }
 
   Future<void> login({required String username, required String password}) async {
@@ -732,7 +737,14 @@ class ZteClient {
     for (final String p in <String>[...await _discoverStatusPaths(), ...statusPages]) {
       if (!targets.contains(p)) targets.add(p);
     }
+    int probed = 0;
+    final DateTime started = DateTime.now();
     for (final String path in targets) {
+      if (probed >= 4 || DateTime.now().difference(started) > const Duration(seconds: 20)) {
+        statusProbe.add('(وقفت المحاولات عشان الواجهة ما تعلّقش)');
+        break;
+      }
+      probed++;
       try {
         final http.Response res = await _getFull('/' + path);
         final String body = res.body;
@@ -818,6 +830,10 @@ class ZteClient {
     deviceProbe = <String>[];
     // الصفحة الرئيسية بعد الدخول هي اللي فيها جدول WLAN Device List.
     final List<RouterDevice> home = await _devicesFromHome();
+    if (home.isNotEmpty) {
+      // الصفحة الرئيسية كفاية؛ مش بنعمل طلبات زيادة تعلّق الواجهة.
+      return home;
+    }
     final List<RouterDevice> wifi = await _devicesFrom('accessdev_ssiddev_lua.lua');
     final List<RouterDevice> lan = await _devicesFrom('accessdev_landevs_lua.lua');
     final List<RouterDevice> html = await _devicesFromPages();
@@ -869,7 +885,14 @@ class ZteClient {
       if (!targets.contains(p)) targets.add(p);
     }
     bool peeked = false;
+    int probed = 0;
+    final DateTime started = DateTime.now();
     for (final String path in targets) {
+      if (probed >= 6 || DateTime.now().difference(started) > const Duration(seconds: 25)) {
+        deviceProbe.add('(وقفت المحاولات عشان الواجهة ما تعلّقش)');
+        break;
+      }
+      probed++;
       try {
         http.Response res = await _getFull('/' + path);
         String body = res.body;

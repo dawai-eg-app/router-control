@@ -698,8 +698,18 @@ class ZteClient {
     }
     final StringBuffer q = StringBuffer('/?_type=menuData&_tag=$tag');
     if (instId != null && instId.isNotEmpty) q.write('&_InstID=$instId');
-    return _get(q.toString());
+    return (await _ajaxGet(q.toString())).body;
   }
+
+  /// أسماء صفحات الأجهزة كما هي في واجهة الراوتر نفسه (من قايمة الصفحات).
+  static const List<String> deviceTags = <String>[
+    'accessdev_ssiddev_lua.lua',
+    'accessdev_landevs_lua.lua',
+    'wlan_status_lua.lua',
+    'wlan_ssid_status_lua.lua',
+    'accessdev_statistics_lua.lua',
+    'traffic_statistics_lua.lua',
+  ];
 
   /// صفحات «الأجهزة المتصلة» اللي بنجربها على واجهة ZTE، بالترتيب.
   static const List<String> devicePages = <String>[
@@ -729,13 +739,12 @@ class ZteClient {
 
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[
-    'getpage.lua?pid=1002&nextpage=status_lte.lua',
-    'getpage.lua?pid=1002&nextpage=net_lte_status.lua',
-    'getpage.lua?pid=1002&nextpage=status_devicestatus.lua',
-    'getpage.lua?pid=1002&nextpage=net_wan_status.lua',
-    'getpage.lua?pid=1002&nextpage=status_wan.lua',
     '?_type=menuData&_tag=status_lua.lua',
     '?_type=menuData&_tag=devinfo_lua.lua',
+    '?_type=menuData&_tag=wlan_status_lua.lua',
+    '?_type=menuData&_tag=eth_interface_status_lua.lua',
+    '?_type=menuData&_tag=wan_statistics_lua.lua',
+    '?_type=menuData&_tag=traffic_statistics_lua.lua',
   ];
 
   /// نتيجة كل محاولة قراءة صفحة حالة: المسار وكود الرد وعدد الأزواج.
@@ -849,8 +858,12 @@ class ZteClient {
       // الصفحة الرئيسية كفاية؛ مش بنعمل طلبات زيادة تعلّق الواجهة.
       return home;
     }
-    final List<RouterDevice> wifi = await _devicesFrom('accessdev_ssiddev_lua.lua');
-    final List<RouterDevice> lan = await _devicesFrom('accessdev_landevs_lua.lua');
+    final List<RouterDevice> tagged = await _devicesFromTags();
+    if (tagged.isNotEmpty) {
+      return tagged;
+    }
+    final List<RouterDevice> wifi = const <RouterDevice>[];
+    final List<RouterDevice> lan = const <RouterDevice>[];
     final List<RouterDevice> html = await _devicesFromPages();
     final Set<String> seen = <String>{};
     final List<RouterDevice> out = <RouterDevice>[];
@@ -1131,16 +1144,48 @@ class ZteClient {
   }
 
   Future<List<RouterDevice>> _devicesFrom(String tag) async {
-    for (final String obj in accessObjCandidates) {
+    final List<String?> ids = <String?>[...accessObjCandidates, null];
+    for (final String? obj in ids) {
       try {
         final String body = await menuData(tag: tag, instId: obj);
         final List<Map<String, String>> rows = parseInstances(body);
+        final String err = errorStr(body);
+        deviceProbe.add(
+          tag + (obj == null ? '' : ' (_InstID=' + obj + ')') +
+              ' · HTTP 200 · ' + body.length.toString() + ' حرف · صفوف: ' +
+              rows.length.toString() +
+              (err.isEmpty ? '' : ' · IF_ERRORSTR: ' + err),
+        );
         if (rows.isNotEmpty) {
           return rows.map(_toDevice).toList();
         }
-      } catch (_) {}
+      } catch (e) {
+        deviceProbe.add(tag + (obj == null ? '' : ' (_InstID=' + obj + ')') +
+            ' · فشل: ' + _snippet(e.toString()));
+      }
     }
     return const <RouterDevice>[];
+  }
+
+  /// بيجرب أسماء صفحات الأجهزة اللي الراوتر نفسه بيعلنها.
+  Future<List<RouterDevice>> _devicesFromTags() async {
+    final List<RouterDevice> out = <RouterDevice>[];
+    final DateTime started = DateTime.now();
+    for (final String tag in deviceTags) {
+      if (DateTime.now().difference(started) > const Duration(seconds: 20)) break;
+      final List<RouterDevice> found = await _devicesFrom(tag);
+      for (final RouterDevice d in found) {
+        final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
+        bool exists = false;
+        for (final RouterDevice e in out) {
+          final String ek = e.mac.isNotEmpty ? e.mac.toLowerCase() : '${e.ip}|${e.name}';
+          if (ek == key) exists = true;
+        }
+        if (!exists) out.add(d);
+      }
+      if (out.isNotEmpty) break;
+    }
+    return out;
   }
 
   RouterDevice _toDevice(Map<String, String> m) {

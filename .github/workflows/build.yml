@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.28 release after all checks pass
+        description: Publish v0.1.29 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.28
-      APP_BUILD_NUMBER: 28
+      APP_VERSION: 0.1.29
+      APP_BUILD_NUMBER: 29
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -254,9 +254,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.28
-          name: v0.1.28
+          tag_name: v0.1.29
+          name: v0.1.29
           body: |
+            صفحات الراوتر: التطبيق بقى يستخدم أسماء صفحات الراوتر نفسه (accessdev_ssiddev_lua / accessdev_landevs_lua / wlan_status_lua / wlan_ssid_status_lua / accessdev_statistics_lua / traffic_statistics_lua و status_lua / devinfo_lua) عن طريق menuData بالجلسة والتوكن، وكل محاولة بتتسجل بكودها وIF_ERRORSTR.
             الجلسة على https: لو الراوتر حوّل لأي https على 443، الجلسة كلها بتتحول لـhttps والكوكي بتتبعت لنفس الأصل.
             الصفحة الرئيسية: التطبيق بيستخرج من الـHTML نفسه مسارات nextpage= و_tag= والمقتطفات اللي فيها AccessDev/MACAddress/nextpage/ajax ويعرضها في تاب الأجهزة.
             المهلة: كل طلب صفحة بقى 8 ثواني، وعدد المسارات محدود (6 للأجهزة و4 للحالة) وبحد أقصى 25 ثانية، وإعادة الدخول الصامتة مرة واحدة في الدقيقة، والأجهزة بتظهر في الواجهة قبل ما باقي البيانات تتحمل.

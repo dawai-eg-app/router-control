@@ -628,6 +628,10 @@ class ZteClient {
   /// صفحات «الأجهزة المتصلة» اللي بنجربها على واجهة ZTE، بالترتيب.
   static const List<String> devicePages = <String>[
     'getpage.gch?pid=1002&nextpage=net_wlanstation.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_wlanstation_2g.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_wlanstation_5g.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_localnet.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_usb.t.gch',
     'getpage.lua?pid=1002&nextpage=net_wlanstation.t.gch',
     'getpage.gch?pid=1002&nextpage=lan_devices.t.gch',
     'getpage.gch?pid=1002&nextpage=net_lanstation.t.gch',
@@ -654,14 +658,25 @@ class ZteClient {
   }
 
   /// بيقرا صفحات HTML/JSON بتاعة واجهة ZTE ويستخرج الأجهزة منها.
+  /// بيبدأ باللينكات اللي في صفحة الراوتر نفسها، وبعدها المسارات المعروفة.
   Future<List<RouterDevice>> _devicesFromPages() async {
     final List<RouterDevice> out = <RouterDevice>[];
-    for (final String path in devicePages) {
+    final List<String> targets = <String>[];
+    for (final String p in <String>[...await _discoverDevicePaths(), ...devicePages]) {
+      if (!targets.contains(p)) targets.add(p);
+    }
+    for (final String path in targets) {
       try {
-        final String body = await _get('/' + path);
+        final http.Response res = await _getFull('/' + path);
+        final String body = res.body;
+        if (body.contains('Frm_Logintoken') || body.contains('login_entry')) {
+          deviceProbe.add(path + ' · HTTP ' + res.statusCode.toString() + ' · صفحة دخول');
+          continue;
+        }
         final List<RouterDevice> found = parseDeviceHtml(body);
         deviceProbe.add(
-          path + ' · ' + body.length.toString() + ' حرف · أجهزة: ' + found.length.toString(),
+          path + ' · HTTP ' + res.statusCode.toString() + ' · ' +
+              body.length.toString() + ' حرف · أجهزة: ' + found.length.toString(),
         );
         for (final RouterDevice d in found) {
           final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
@@ -677,6 +692,42 @@ class ZteClient {
       }
     }
     return out;
+  }
+
+  /// بيقرا صفحة الراوتر الرئيسية ويستخرج منها لينكات صفحات الأجهزة.
+  Future<List<String>> _discoverDevicePaths() async {
+    final List<String> out = <String>[];
+    try {
+      final String home = await _get('/');
+      final RegExp linkRe = RegExp(
+        "(?:href|src|url)\\s*=\\s*[\"']([^\"']+)[\"']",
+        caseSensitive: false,
+      );
+      for (final RegExpMatch m in linkRe.allMatches(home)) {
+        final String raw = m.group(1)!;
+        final String low = raw.toLowerCase();
+        if (!(low.contains('station') ||
+            low.contains('localnet') ||
+            low.contains('accessdev') ||
+            low.contains('landev') ||
+            low.contains('devices'))) {
+          continue;
+        }
+        if (raw.startsWith('http') || raw.startsWith('//') || raw.startsWith('#')) continue;
+        final String path = raw.startsWith('/') ? raw.substring(1) : raw;
+        if (!out.contains(path)) out.add(path);
+        if (out.length >= 8) break;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// زي _get بس بترجع كود الرد كمان، عشان التشخيص.
+  Future<http.Response> _getFull(String pathAndQuery) async {
+    final http.Request request = http.Request('GET', _requestUri(pathAndQuery))
+      ..headers.addAll(_headers)
+      ..followRedirects = false;
+    return _send(request, const Duration(seconds: 12));
   }
 
   /// بيستخرج الأجهزة من HTML صفحة (جدول) أو من JSON جواها.
@@ -725,6 +776,33 @@ class ZteClient {
         mac: mac,
         band: band,
       ));
+    }
+    if (out.isEmpty) {
+      // مش جدول: بناخد أي MAC في الصفحة ومعاه أقرب IP واسم (JSON أو نص).
+      for (final RegExpMatch m in macRe.allMatches(body)) {
+        final String mac = m.group(0)!;
+        if (!seen.add(mac.toLowerCase())) continue;
+        final int from = m.start > 160 ? m.start - 160 : 0;
+        final int to = m.end + 160 < body.length ? m.end + 160 : body.length;
+        final String window = _plainText(body.substring(from, to));
+        final RegExpMatch? ipm = ipRe.firstMatch(window);
+        String name = '';
+        for (final String part in window.split(RegExp(r'[\s,;:"\[\]{}<>]+'))) {
+          final String t = part.trim();
+          if (t.length < 3) continue;
+          if (t.contains(mac) || ipRe.hasMatch(t)) continue;
+          if (RegExp('[A-Za-z]').hasMatch(t) && RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(t)) {
+            name = t;
+            break;
+          }
+        }
+        out.add(RouterDevice(
+          name: name.isEmpty ? mac : name,
+          ip: ipm == null ? '' : ipm.group(1)!,
+          mac: mac,
+          band: '',
+        ));
+      }
     }
     return out;
   }

@@ -28,6 +28,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _discovering = true;
   String? _discoveryNote;
   String? _error;
+  String? _detail;
   ZteClient? _client;
   String _clientAddress = '';
 
@@ -87,6 +88,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     setState(() {
       _busy = true;
       _error = null;
+      _detail = null;
     });
 
     try {
@@ -121,7 +123,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
           _offerOtherAddress = false;
         });
       } else {
-        await _diagnoseFailure(_address.text.trim());
+        await _diagnoseFailure(_address.text.trim(), e);
       }
     } finally {
       _password.clear();
@@ -130,7 +132,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   /// بيفرّق بين: مش على شبكة البيت خالص، أو على شبكة البيت والراوتر مش بيرد.
-  Future<void> _diagnoseFailure(String rawAddress) async {
+  Future<void> _diagnoseFailure(String rawAddress, Object error) async {
+    final String detail = error is ZteException && error.detail != null
+        ? error.detail!
+        : error.toString();
     String address = rawAddress;
     try {
       address = ZteClient.normalizeRouterIpv4(rawAddress);
@@ -148,6 +153,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
         _offerOtherAddress = false;
         _error = 'إنت مش متصل بشبكة البيت. التطبيق مش شايف أي شبكة محلية على الموبايل. '
             'فعّل الواي فاي واتصل بشبكة البيت، وبعدها جرّب تاني.';
+        _detail = detail;
       });
       return;
     }
@@ -163,6 +169,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
             'شبكتك الحالية: $now.'
             '${differentFromLast ? '\nودي مش زي آخر شبكة اتصلت منها ($lastPrefix.x).' : ''}'
             '\nاتصل بشبكة البيت، أو جرّب عنوان الراوتر في الشبكة اللي انت عليها.';
+        _detail = detail;
       });
       return;
     }
@@ -171,6 +178,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _offerOtherAddress = true;
       _error = 'الراوتر مش بيرد على $address. الموبايل على نفس الشبكة ($target.x)، '
           'بس العنوان ده مش بيرد. اتأكد من العنوان من لابل الراوتر، أو جرّب عنوان تاني.';
+      _detail = detail + '\nالطلب: http://' + address + ':80/';
     });
   }
 
@@ -324,7 +332,23 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         color: theme.colorScheme.errorContainer,
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: Text(_error!, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(_error!, style: TextStyle(color: theme.colorScheme.onErrorContainer)),
+                          if (_detail != null) ...<Widget>[
+                            const SizedBox(height: 8),
+                            SelectableText(
+                              'تفاصيل تقنية: ' + _detail!,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontFamily: 'monospace',
+                                color: theme.colorScheme.onErrorContainer,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                     if (_offerOtherAddress) ...<Widget>[
                       const SizedBox(height: 8),

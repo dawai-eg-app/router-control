@@ -8,10 +8,14 @@ import 'package:xml/xml.dart';
 import 'models.dart';
 
 class ZteException implements Exception {
-  ZteException(this.message, {this.locked = false, this.securityBlocked = false});
+  ZteException(this.message, {this.locked = false, this.securityBlocked = false, this.detail});
   final String message;
   final bool locked;
   final bool securityBlocked;
+
+  /// نص الاستثناء الأصلي، للعرض في شاشة الخطأ عشان نعرف السبب بدل التخمين.
+  final String? detail;
+
   @override
   String toString() => message;
 }
@@ -257,8 +261,8 @@ class ZteClient {
       page = await _get('/');
     } on ZteException {
       rethrow;
-    } catch (_) {
-      throw ZteException('الراوتر مش بيرد على العنوان ده.');
+    } catch (e) {
+      throw ZteException('الراوتر مش بيرد على العنوان ده.', detail: e.toString());
     }
     _sessionToken = _findSessionToken(page);
 

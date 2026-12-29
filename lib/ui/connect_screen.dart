@@ -49,10 +49,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
     } catch (_) {}
     if (!mounted) return;
     if (saved != null && saved.isNotEmpty) {
+      final String last = saved;
       setState(() {
-        _address.text = saved;
+        _address.text = last;
         _discovering = false;
-        _discoveryNote = 'آخر عنوان اشتغل: ' + saved;
+        _discoveryNote = 'آخر عنوان اشتغل: ' + last;
       });
       return;
     }

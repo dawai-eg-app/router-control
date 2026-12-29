@@ -25,6 +25,24 @@ class _RawScreenState extends State<RawScreen> {
   ProbeResult? _result;
 
   static const MethodChannel _channel = MethodChannel('router_control/system');
+  String _savedPath = '';
+
+  /// بيشارك الملف المحفوظ (زرار منفصل).
+  Future<void> _shareSaved() async {
+    if (_savedPath.isEmpty) {
+      await _saveHomePage();
+      return;
+    }
+    try {
+      final String? r = await _channel.invokeMethod<String>('shareFile', <String, String>{
+        'path': _savedPath,
+        'mime': 'text/html',
+      });
+      _snack(r == null || r.isEmpty ? 'المشاركة مش متاحة على الجهاز ده.' : r);
+    } catch (e) {
+      _snack('المشاركة فشلت: ' + e.toString());
+    }
+  }
 
   /// بيحفظ صفحة الراوتر الرئيسية كملف ويشاركها.
   Future<void> _saveHomePage() async {
@@ -37,6 +55,7 @@ class _RawScreenState extends State<RawScreen> {
       final String path = Directory.systemTemp.path + '/router_home_page.html';
       final File f = File(path);
       await f.writeAsString(html);
+      _savedPath = path;
       String shared = '';
       try {
         final String? r = await _channel.invokeMethod<String>('shareFile', <String, String>{
@@ -166,8 +185,17 @@ class _RawScreenState extends State<RawScreen> {
                       ),
                       const SizedBox(width: 8),
                       OutlinedButton(
+                        onPressed: _shareSaved,
+                        child: const Text('شارك الملف'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: <Widget>[
+                      OutlinedButton(
                         onPressed: _copyHints,
-                        child: const Text('انسخ'),
+                        child: const Text('انسخ المقتطفات'),
                       ),
                     ],
                   ),

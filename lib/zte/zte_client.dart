@@ -193,6 +193,8 @@ class ZteClient {
         'Referer': '$baseUrl/',
         'X-Requested-With': 'XMLHttpRequest',
         'Accept': 'text/xml, application/xml, text/html, */*',
+        if (_sessionToken != null && _sessionToken!.isNotEmpty)
+          '_sessionTOKEN': _sessionToken!,
       };
 
   Future<void> _throttle() async {
@@ -450,7 +452,7 @@ class ZteClient {
 
     loginTrace = <String>[];
     loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
-    loginTrace.add('توكن السيشن (_sessionTOKEN): ' + (_sessionToken == null ? 'مفيش' : 'موجود'));
+    loginTrace.add('توكن السيشن من الصفحة: ' + tokenHint);
     final String? formToken = _findFormToken(page);
     loginTrace.add('توكن الفورم (Frm_Logintoken): ' + (formToken == null ? 'مفيش' : 'موجود'));
     final List<String> fieldNames = _formFieldNames(page);
@@ -515,6 +517,19 @@ class ZteClient {
     _loggedIn = true;
     _usernameMemo = username;
     _passwordMemo = password;
+    // بعد الدخول التوكن بيتغيّر: بنقراه من الصفحة الجديدة عشان ajax يقبله.
+    try {
+      final String after = await _get('/');
+      final String? fresh = _findSessionToken(after);
+      loginTrace.add('كوكيز الجلسة: ' +
+          (_cookies.isEmpty ? 'مفيش' : _cookies.keys.join(', ')));
+      if (fresh != null) {
+        _sessionToken = fresh;
+        loginTrace.add('توكن بعد الدخول: ' + tokenHint);
+      } else {
+        loginTrace.add('توكن بعد الدخول: مفيش');
+      }
+    } catch (_) {}
   }
 
   /// الراوتر بيعرض مفتاح عام لو الدخول بتاعه RSA.
@@ -662,15 +677,23 @@ class ZteClient {
 
   String? _findSessionToken(String html) {
     final List<RegExp> patterns = <RegExp>[
-      RegExp('''name=["']_sessionTOKEN["']\\s+value=["']([^"']+)["']''', caseSensitive: false),
-      RegExp('''_sessionTOKEN\\s*=\\s*["']([^"']+)["']'''),
+      RegExp('''name=["']_sessionTOKEN["'][^>]*value=["']([^"']+)["']''', caseSensitive: false),
+      RegExp('''_sessionTOKEN\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
+      RegExp('''sessionToken\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
+      RegExp('''sess_token\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
+      RegExp('''_sessiontoken\\s*[=:]\\s*["']?([A-Za-z0-9]{6,})''', caseSensitive: false),
     ];
     for (final RegExp p in patterns) {
       final RegExpMatch? m = p.firstMatch(html);
-      if (m != null) return m.group(1);
+      if (m != null && m.group(1)!.isNotEmpty) return m.group(1);
     }
     return null;
   }
+
+  /// توكن مختصر للعرض في التشخيص (أول ٦ حروف بس).
+  String get tokenHint => _sessionToken == null
+      ? 'مفيش'
+      : _sessionToken!.substring(0, _sessionToken!.length < 6 ? _sessionToken!.length : 6);
 
   bool _hasDoctype(String body) {
     final String lower = body.toLowerCase();
@@ -1158,7 +1181,8 @@ class ZteClient {
           tag + (obj == null ? '' : ' (_InstID=' + obj + ')') +
               ' · HTTP 200 · ' + body.length.toString() + ' حرف · صفوف: ' +
               rows.length.toString() +
-              (err.isEmpty ? '' : ' · IF_ERRORSTR: ' + err),
+              (err.isEmpty ? '' : ' · IF_ERRORSTR: ' + err) +
+              (err.isEmpty ? '' : ' · جسم: ' + _snippet(body)),
         );
         if (rows.isNotEmpty) {
           return rows.map(_toDevice).toList();

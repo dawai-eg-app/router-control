@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.30 release after all checks pass
+        description: Publish v0.1.32 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.30
-      APP_BUILD_NUMBER: 30
+      APP_VERSION: 0.1.32
+      APP_BUILD_NUMBER: 32
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -302,9 +302,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.30
-          name: v0.1.30
+          tag_name: v0.1.32
+          name: v0.1.32
           body: |
+            التوكن: التطبيق بيستخرج _sessionTOKEN من صفحة الدخول ومن الصفحة بعد الدخول (بصيغ متعددة) وبيبعته في كل ajax كباراميتر وكهيدر، وبيعرض أول ٦ حروف منه وكوكيز الجلسة وجسم الرد في التشخيص.
             مشاركة الصفحة: زرار «احفظ صفحة الراوتر» في شاشة فحص الراوتر بيحفظ HTML الصفحة الرئيسية ويشاركه، والمقتطفات والمسارات بقت في نفس الشاشة فوق.
             صفحات الراوتر: التطبيق بقى يستخدم أسماء صفحات الراوتر نفسه (accessdev_ssiddev_lua / accessdev_landevs_lua / wlan_status_lua / wlan_ssid_status_lua / accessdev_statistics_lua / traffic_statistics_lua و status_lua / devinfo_lua) عن طريق menuData بالجلسة والتوكن، وكل محاولة بتتسجل بكودها وIF_ERRORSTR.
             الجلسة على https: لو الراوتر حوّل لأي https على 443، الجلسة كلها بتتحول لـhttps والكوكي بتتبعت لنفس الأصل.

@@ -65,7 +65,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
         _address.text = found;
         _discoveryNote = 'لقينا الراوتر على ' + found;
       } else {
-        _discoveryNote = 'ملقيناش الراوتر على الشبكة دي. اكتب العنوان من «خيارات متقدمة».';
+        final List<String> tried = GatewayFinder.lastTried;
+        _discoveryNote = tried.isEmpty
+            ? 'ملقيناش أي شبكة على الموبايل. اتأكد إن الواي فاي شغال، أو اكتب العنوان من «خيارات متقدمة».'
+            : 'جرّبنا: ' + tried.join('، ') + ' — مفيش رد. اكتب العنوان من «خيارات متقدمة».';
       }
     });
   }

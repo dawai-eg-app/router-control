@@ -151,7 +151,7 @@ class ZteClient {
     }
   }
 
-  Future<http.Response> _send(http.Request request, Duration timeout) async {
+  Future<http.Response> _send(http.Request request, Duration timeout, {int depth = 0}) async {
     if (!_isAllowedUri(request.url)) {
       SecurityDiagnostics.recordBlockedAddress();
       throw ZteException('اترفض الطلب: الاتصال مسموح بعنوان IPv4 خاص فقط.', securityBlocked: true);
@@ -159,14 +159,46 @@ class ZteClient {
     request.followRedirects = false;
     await _throttle();
     final http.StreamedResponse streamed = await _http.send(request).timeout(timeout);
+
+    // الراوتر بيحوّل الصفحة الرئيسية لصفحة الدخول. بنقبل التحويل بس لو رايح
+    // لنفس الجهاز ونفس المنفذ وعلى HTTP، وبعدد خطوات محدود.
     if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+      final String? location = streamed.headers['location'];
+      _storeCookiesFromHeaders(streamed.headers);
       await streamed.stream.drain<void>();
-      SecurityDiagnostics.recordBlockedRedirect();
-      throw ZteException('الراوتر طلب تحويل الاتصال؛ التطبيق رفض التحويل.', securityBlocked: true);
+      if (location == null || location.trim().isEmpty) {
+        return http.Response('', streamed.statusCode);
+      }
+      final Uri next = request.url.resolve(location.trim());
+      final bool sameHost = next.host == request.url.host &&
+          next.port == request.url.port &&
+          next.scheme == 'http';
+      if (!sameHost || depth >= 3 || request.method != 'GET') {
+        SecurityDiagnostics.recordBlockedRedirect();
+        throw ZteException(
+          'الراوتر طلب تحويل لجهاز أو منفذ تاني؛ التطبيق رفض التحويل.',
+          securityBlocked: true,
+        );
+      }
+      final http.Request again = http.Request('GET', next)
+        ..headers.addAll(request.headers)
+        ..followRedirects = false;
+      return _send(again, timeout, depth: depth + 1);
     }
+
     final http.Response response = await http.Response.fromStream(streamed);
     _storeCookies(response);
     return response;
+  }
+
+  void _storeCookiesFromHeaders(Map<String, String> headers) {
+    final String? raw = headers['set-cookie'];
+    if (raw == null || raw.isEmpty) return;
+    for (final String part in raw.split(',')) {
+      final String kv = part.split(';').first.trim();
+      final int i = kv.indexOf('=');
+      if (i > 0) _cookies[kv.substring(0, i)] = kv.substring(i + 1);
+    }
   }
 
   Future<String> _get(String pathAndQuery) async {
@@ -223,8 +255,10 @@ class ZteClient {
     final String page;
     try {
       page = await _get('/');
+    } on ZteException {
+      rethrow;
     } catch (_) {
-      throw ZteException('الراوتر مش بيرد. تأكد إنك على شبكة البيت.');
+      throw ZteException('الراوتر مش بيرد على العنوان ده.');
     }
     _sessionToken = _findSessionToken(page);
 

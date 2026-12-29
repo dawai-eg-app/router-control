@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.9 release after all checks pass
+        description: Publish v0.1.10 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.9
-      APP_BUILD_NUMBER: 9
+      APP_VERSION: 0.1.10
+      APP_BUILD_NUMBER: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,9 +166,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.9
-          name: v0.1.9
+          tag_name: v0.1.10
+          name: v0.1.10
           body: |
+            إصلاح جوهري: التطبيق بقى يقبل تحويل الراوتر لنفس الجهاز (302) بدل ما يعتبره خطأ ويرجع «الراوتر مش بيرد». التحويل لجهاز أو منفذ تاني لسه مرفوض.
             التطبيق بقى يلاقي عنوان الراوتر لوحده من شبكة الموبايل (بيدوّر على بوابة الشبكة) وبيحتفظ بآخر عنوان اشتغل، والإدخال اليدوي اتنقل لـ«خيارات متقدمة».
             رسالة الاتصال بقت تفرّق بين «إنت مش متصل بشبكة البيت» و«الراوتر مش بيرد على العنوان ده»، مع زرار «جرّب عنوان تاني».
             لوحة السرعة: مؤشرات لسرعة التزامن اللي الراوتر شايفها، مع توضيح إنها مش قياس تحميل فعلي، وإن قياس التحميل والرفع وping الإنترنت مش متاح لأن التطبيق مش بيكلم أي سيرفر خارجي.

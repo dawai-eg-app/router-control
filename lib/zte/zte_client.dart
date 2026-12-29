@@ -754,16 +754,47 @@ class ZteClient {
 
   Future<List<RouterDevice>> devices() async {
     deviceProbe = <String>[];
+    // الصفحة الرئيسية بعد الدخول هي اللي فيها جدول WLAN Device List.
+    final List<RouterDevice> home = await _devicesFromHome();
     final List<RouterDevice> wifi = await _devicesFrom('accessdev_ssiddev_lua.lua');
     final List<RouterDevice> lan = await _devicesFrom('accessdev_landevs_lua.lua');
     final List<RouterDevice> html = await _devicesFromPages();
     final Set<String> seen = <String>{};
     final List<RouterDevice> out = <RouterDevice>[];
-    for (final RouterDevice d in <RouterDevice>[...wifi, ...lan, ...html]) {
+    for (final RouterDevice d in <RouterDevice>[...home, ...wifi, ...lan, ...html]) {
       final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
       if (seen.add(key)) out.add(d);
     }
     return out;
+  }
+
+  /// بيقرا الصفحة الرئيسية بعد الدخول: فيها جدول WLAN/LAN/USB Devices.
+  Future<List<RouterDevice>> _devicesFromHome() async {
+    try {
+      final http.Response res = await _getFull('/');
+      final String body = res.body;
+      if (body.contains('Frm_Logintoken')) {
+        deviceProbe.add('GET / · HTTP ' + res.statusCode.toString() + ' · صفحة دخول (السيشن مش داخل)');
+        return const <RouterDevice>[];
+      }
+      final List<RouterDevice> found = parseDeviceHtml(body);
+      int rows = 0;
+      for (final RegExpMatch m in RegExp(
+        r'<tr[^>]*>',
+        caseSensitive: false,
+      ).allMatches(body)) {
+        rows++;
+      }
+      deviceProbe.add(
+        'GET / (الصفحة الرئيسية) · HTTP ' + res.statusCode.toString() + ' · ' +
+            body.length.toString() + ' حرف · صفوف الجدول: ' + rows.toString() +
+            ' · أجهزة: ' + found.length.toString(),
+      );
+      return found;
+    } catch (e) {
+      deviceProbe.add('GET / · فشل: ' + _snippet(e.toString()));
+      return const <RouterDevice>[];
+    }
   }
 
   /// بيقرا صفحات HTML/JSON بتاعة واجهة ZTE ويستخرج الأجهزة منها.

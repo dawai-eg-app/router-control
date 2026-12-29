@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../net/gateway_finder.dart';
 import '../net/local_net.dart';
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
@@ -14,7 +15,7 @@ class ConnectScreen extends StatefulWidget {
 }
 
 class _ConnectScreenState extends State<ConnectScreen> {
-  final TextEditingController _address = TextEditingController(text: '192.168.1.1');
+  final TextEditingController _address = TextEditingController();
   final TextEditingController _user = TextEditingController(text: 'admin');
   final TextEditingController _password = TextEditingController();
 
@@ -24,9 +25,49 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _advanced = false;
   bool _locked = false;
   bool _offerOtherAddress = false;
+  bool _discovering = true;
+  String? _discoveryNote;
   String? _error;
   ZteClient? _client;
   String _clientAddress = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _startDiscovery();
+  }
+
+  /// بنستخدم آخر عنوان اشتغل، ولو مفيش بندوّر على بوابة الشبكة.
+  Future<void> _startDiscovery() async {
+    setState(() {
+      _discovering = true;
+      _discoveryNote = null;
+    });
+    String? saved;
+    try {
+      saved = await _store.read(key: 'last_router_address');
+    } catch (_) {}
+    if (!mounted) return;
+    if (saved != null && saved.isNotEmpty) {
+      setState(() {
+        _address.text = saved;
+        _discovering = false;
+        _discoveryNote = 'آخر عنوان اشتغل: ' + saved;
+      });
+      return;
+    }
+    final String? found = await GatewayFinder.find();
+    if (!mounted) return;
+    setState(() {
+      _discovering = false;
+      if (found != null) {
+        _address.text = found;
+        _discoveryNote = 'لقينا الراوتر على ' + found;
+      } else {
+        _discoveryNote = 'ملقيناش الراوتر على الشبكة دي. اكتب العنوان من «خيارات متقدمة».';
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -55,6 +96,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
       await client.login(username: _user.text.trim(), password: _password.text);
       try {
         await _store.write(key: 'last_network_prefix', value: LocalNet.subnetOf(address));
+        await _store.write(key: 'last_router_address', value: address);
       } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).push(
@@ -193,16 +235,39 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 24),
-                  TextField(
-                    controller: _address,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: <TextInputFormatter>[
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                    ],
-                    decoration: const InputDecoration(
-                      labelText: 'عنوان IPv4 المحلي للراوتر',
-                      hintText: '192.168.1.1',
-                      border: OutlineInputBorder(),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                _discovering
+                                    ? 'بندوّر على الراوتر على شبكتك…'
+                                    : (_address.text.isEmpty
+                                        ? 'مفيش عنوان للراوتر'
+                                        : 'عنوان الراوتر: ' + _address.text),
+                                style: theme.textTheme.titleSmall,
+                              ),
+                              if (_discoveryNote != null) ...<Widget>[
+                                const SizedBox(height: 4),
+                                Text(_discoveryNote!, style: theme.textTheme.bodySmall),
+                              ],
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: _discovering || _busy ? null : _startDiscovery,
+                          icon: const Icon(Icons.refresh),
+                          tooltip: 'دوّر تاني',
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -225,7 +290,20 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       child: Text(_advanced ? 'إخفاء الخيارات' : 'خيارات متقدمة'),
                     ),
                   ),
-                  if (_advanced)
+                  if (_advanced) ...<Widget>[
+                    TextField(
+                      controller: _address,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: <TextInputFormatter>[
+                        FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'عنوان IPv4 المحلي للراوتر (يدوي)',
+                        hintText: '192.168.1.1',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _user,
                       decoration: const InputDecoration(
@@ -233,6 +311,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
+                  ],
                   if (_error != null) ...<Widget>[
                     const SizedBox(height: 12),
                     Container(

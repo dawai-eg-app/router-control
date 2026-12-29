@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.14 release after all checks pass
+        description: Publish v0.1.16 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.14
-      APP_BUILD_NUMBER: 14
+      APP_VERSION: 0.1.16
+      APP_BUILD_NUMBER: 16
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -166,9 +166,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.14
-          name: v0.1.14
+          tag_name: v0.1.16
+          name: v0.1.16
           body: |
+            الشهادة: التطبيق بقى يقبل شهادة الراوتر المحلية (self-signed) للعناوين الخاصة بس، وبيقبل تحويل لـhttps على 443 لعنوان محلي. أي عنوان عام لسه مرفوض.
+            التشخيص: كل فشل بقى مصنّف (timeout / اتصال مرفوض / شهادة TLS / تحويل مرفوض) ومعه العنوان والمنفذ، وبيظهر في سطر «تفاصيل تقنية». والفحص بيجرب المنفذ 8080 كمان ويقول لو الراوتر بيرد عليه.
             التحويل: بقى مقبول لـGET لعنوان IPv4 خاص على المنفذ 80 بحد ٣ خطوات، والوجهة بتتسجل في التشخيص. أي عنوان خارجي أو منفذ تاني أو POST لسه مرفوض.
             فحص العنوان: بقى مبيتبعش التحويل، فأي رد من الراوتر (حتى 302) بيتحسب إنه موجود.
             اكتشاف العنوان: مهلة ١٥ ثانية للاتصال و٢٠ للقراءة، ومحاولتين لكل عنوان، وآخر عنوان شغال بيتجرب الأول، وكل محاولة فاشلة بتسجل نص خطئها.

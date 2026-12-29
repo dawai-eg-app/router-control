@@ -49,23 +49,36 @@ class GatewayFinder {
     return out;
   }
 
-  /// محاولة واحدة، وبترجع نص الخطأ لو فشلت.
-  static Future<String> _attempt(String ip) async {
+  /// آخر منفذ رد لكل عنوان (80 أو 8080).
+  static Map<String, int> lastPort = <String, int>{};
+
+  /// محاولة واحدة على منفذ واحد، وبترجع نص الخطأ لو فشلت.
+  static Future<String> _attemptPort(String ip, int port) async {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = connectTimeout;
       final HttpClientRequest req =
-          await client.getUrl(Uri.parse('http://$ip/')).timeout(connectTimeout);
+          await client.getUrl(Uri.parse('http://$ip:$port/')).timeout(connectTimeout);
       // من غير متابعة تحويل: أي رد من الراوتر (حتى 302) معناه إنه موجود.
       req.followRedirects = false;
       final HttpClientResponse res = await req.close().timeout(readTimeout);
       await res.drain<void>().timeout(readTimeout);
+      lastPort[ip] = port;
       return '';
     } catch (e) {
-      return e.toString();
+      return 'port ' + port.toString() + ': ' + e.toString();
     } finally {
       client?.close(force: true);
     }
+  }
+
+  /// بيجرب 80 الأول، وبعده 8080.
+  static Future<String> _attempt(String ip) async {
+    final String first = await _attemptPort(ip, 80);
+    if (first.isEmpty) return '';
+    final String second = await _attemptPort(ip, 8080);
+    if (second.isEmpty) return '';
+    return first;
   }
 
   /// بيجرب العنوان مرتين قبل ما يعتبره فاشل (الراوتر بطيء في التحميل).

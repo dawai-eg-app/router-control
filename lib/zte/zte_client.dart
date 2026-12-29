@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:xml/xml.dart';
 
 import 'models.dart';
@@ -52,7 +54,7 @@ class ZteClient {
     Duration minRequestGap = const Duration(milliseconds: 1200),
   }) {
     final String host = normalizeRouterIpv4(routerIpv4);
-    return ZteClient._(host, httpClient ?? http.Client(), minRequestGap);
+    return ZteClient._(host, httpClient ?? ZteClient.defaultClient(), minRequestGap);
   }
 
   ZteClient._(this._host, this._http, this._minGap) : baseUrl = 'http://$_host';
@@ -119,6 +121,16 @@ class ZteClient {
         (o[0] == 172 && o[1] >= 16 && o[1] <= 31);
   }
 
+  /// عميل افتراضي بيقبل شهادة الراوتر المحلية (self-signed) للعناوين الخاصة بس.
+  /// أي عنوان عام بيفضل مرفوض زي أي تطبيق تاني.
+  static http.Client defaultClient() {
+    final HttpClient inner = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    inner.badCertificateCallback = (X509Certificate cert, String host, int port) =>
+        isPrivateIpv4(host);
+    return IOClient(inner);
+  }
+
   bool _isAllowedUri(Uri uri) {
     try {
       return uri.scheme == 'http' &&
@@ -167,6 +179,22 @@ class ZteClient {
     }
   }
 
+  /// بيرسل الطلب مرة واحدة، وبيصنّف أي فشل في الشبكة برسالة مفهومة.
+  Future<http.StreamedResponse> _sendOnce(http.Request request, Duration timeout) async {
+    final String where = request.url.toString();
+    try {
+      return await _http.send(request).timeout(timeout);
+    } on TimeoutException {
+      throw ZteException('انتهت مهلة الاتصال بالراوتر.', detail: 'timeout · ' + where);
+    } on HandshakeException catch (e) {
+      throw ZteException('الراوتر قدّم شهادة TLS مرفوضة.', detail: 'tls · ' + e.toString() + ' · ' + where);
+    } on SocketException catch (e) {
+      throw ZteException('اتصال مرفوض أو الشبكة مش موصولة.', detail: 'socket · ' + e.toString() + ' · ' + where);
+    } on HttpException catch (e) {
+      throw ZteException('خطأ HTTP أثناء الاتصال.', detail: 'http · ' + e.toString() + ' · ' + where);
+    }
+  }
+
   Future<http.Response> _send(
     http.Request request,
     Duration timeout, {
@@ -174,10 +202,10 @@ class ZteClient {
     bool followLocal = false,
   }) async {
     final bool targetOk = followLocal
-        ? (request.url.scheme == 'http' &&
-            request.url.port == 80 &&
-            isPrivateIpv4(request.url.host) &&
-            request.url.userInfo.isEmpty)
+        ? (isPrivateIpv4(request.url.host) &&
+            request.url.userInfo.isEmpty &&
+            ((request.url.scheme == 'http' && request.url.port == 80) ||
+                (request.url.scheme == 'https' && request.url.port == 443)))
         : _isAllowedUri(request.url);
     if (!targetOk) {
       SecurityDiagnostics.recordBlockedAddress();
@@ -185,7 +213,7 @@ class ZteClient {
     }
     request.followRedirects = false;
     await _throttle();
-    final http.StreamedResponse streamed = await _http.send(request).timeout(timeout);
+    final http.StreamedResponse streamed = await _sendOnce(request, timeout);
 
     // الراوتر بيحوّل الصفحة الرئيسية لصفحة الدخول. بنقبل التحويل بس لو رايح
     // لنفس الجهاز ونفس المنفذ وعلى HTTP، وبعدد خطوات محدود.
@@ -197,16 +225,20 @@ class ZteClient {
         return http.Response('', streamed.statusCode);
       }
       final Uri next = request.url.resolve(location.trim());
-      final bool okTarget = next.scheme == 'http' &&
-          next.port == 80 &&
-          isPrivateIpv4(next.host) &&
-          next.userInfo.isEmpty;
+      final bool okTarget = isPrivateIpv4(next.host) &&
+          next.userInfo.isEmpty &&
+          ((next.scheme == 'http' && next.port == 80) ||
+              (next.scheme == 'https' && next.port == 443));
       if (!okTarget || depth >= 3 || request.method != 'GET') {
         SecurityDiagnostics.recordBlockedRedirect();
+        final String target = next.scheme + '://' + next.host + ':' + next.port.toString() + next.path;
+        final String why = next.scheme != 'http'
+            ? 'الراوتر بيحوّل لـhttps، والتطبيق بيكلم HTTP محلي بس.'
+            : (next.port != 80 ? 'الراوتر بيحوّل لمنفذ ' + next.port.toString() + ' مش 80.' : 'التحويل اتجاوز الحد المسموح.');
         throw ZteException(
-          'الراوتر طلب تحويل لوجهة مش مسموحة؛ التطبيق رفض التحويل.',
+          'الراوتر طلب تحويل مش مسموح.',
           securityBlocked: true,
-          detail: 'الوجهة: ' + next.scheme + '://' + next.host + ':' + next.port.toString() + next.path,
+          detail: why + ' · ' + target,
         );
       }
       SecurityDiagnostics.recordFollowedRedirect(

@@ -62,7 +62,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _discovering = false;
       if (found != null) {
         _address.text = found;
-        _discoveryNote = 'لقينا الراوتر على ' + found;
+        final int? answeredPort = GatewayFinder.lastPort[found];
+        _discoveryNote = (answeredPort != null && answeredPort != 80)
+            ? 'الراوتر بيرد على المنفذ ' + answeredPort.toString() + ' — التطبيق بيكلم 80 بس.'
+            : 'لقينا الراوتر على ' + found;
       } else {
         final List<String> tried = GatewayFinder.lastTried;
         _discoveryNote = tried.isEmpty
@@ -136,6 +139,20 @@ class _ConnectScreenState extends State<ConnectScreen> {
 
   /// بيفرّق بين: مش على شبكة البيت خالص، أو على شبكة البيت والراوتر مش بيرد.
   Future<void> _diagnoseFailure(String rawAddress, Object error) async {
+    // لو الاستثناء نفسه عنده سبب واضح (timeout / socket / tls / تحويل مرفوض)،
+    // بنعرضه هو بدل الرسالة العامة.
+    if (error is ZteException && error.detail != null) {
+      final String last = SecurityDiagnostics.events.isEmpty
+          ? ''
+          : '\nآخر حدث: ' + SecurityDiagnostics.events.last;
+      if (!mounted) return;
+      setState(() {
+        _error = error.message;
+        _detail = error.detail! + last;
+        _offerOtherAddress = true;
+      });
+      return;
+    }
     final String detail = error is ZteException && error.detail != null
         ? error.detail!
         : error.toString();

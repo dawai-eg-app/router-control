@@ -212,7 +212,22 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         Expanded(
           child: list.isEmpty
-              ? const Center(child: Text('مفيش أجهزة ظاهرة دلوقتي.'))
+              ? ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: <Widget>[
+                    const Text('مفيش أجهزة ظاهرة دلوقتي.'),
+                    if (widget.client.deviceProbe.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      const Text('صفحات الأجهزة اللي اتجربت:',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        widget.client.deviceProbe.join('\n'),
+                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                      ),
+                    ],
+                  ],
+                )
               : ListView.separated(
                   padding: const EdgeInsets.all(12),
                   itemCount: list.length,
@@ -588,9 +603,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<RouterDevice> withTraffic =
         _devices.where((RouterDevice d) => d.hasTraffic).toList();
     if (withTraffic.isEmpty) {
+      final List<String> probe = widget.client.deviceProbe;
       return 'الراوتر مش بيدي استهلاك لكل جهاز في الصفحات المتاحة. '
           'صفحة WLAN Status بتعرض بايتات لكل شبكة (SSID) بس، مش لكل جهاز، '
-          'ومفيش أرقام مخترعة هنا.';
+          'ومفيش أرقام مخترعة هنا.'
+          '${probe.isEmpty ? '' : '\n\nصفحات الأجهزة اللي اتجربت:\n' + probe.join('\n')}';
     }
     int rx = 0;
     int tx = 0;

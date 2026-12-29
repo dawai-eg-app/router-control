@@ -625,16 +625,117 @@ class ZteClient {
     return _get(q.toString());
   }
 
+  /// صفحات «الأجهزة المتصلة» اللي بنجربها على واجهة ZTE، بالترتيب.
+  static const List<String> devicePages = <String>[
+    'getpage.gch?pid=1002&nextpage=net_wlanstation.t.gch',
+    'getpage.lua?pid=1002&nextpage=net_wlanstation.t.gch',
+    'getpage.gch?pid=1002&nextpage=lan_devices.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_lanstation.t.gch',
+    'getpage.gch?pid=1002&nextpage=accessdev_ssiddev_lua.lua',
+    'getpage.gch?pid=1002&nextpage=accessdev_landevs_lua.lua',
+    'getpage.gch?pid=1002&nextpage=localnet_status_lua.lua',
+  ];
+
+  /// نتيجة كل محاولة قراءة صفحة أجهزة: المسار والطول وعدد الأجهزة اللي فيه.
+  List<String> deviceProbe = <String>[];
+
   Future<List<RouterDevice>> devices() async {
+    deviceProbe = <String>[];
     final List<RouterDevice> wifi = await _devicesFrom('accessdev_ssiddev_lua.lua');
     final List<RouterDevice> lan = await _devicesFrom('accessdev_landevs_lua.lua');
+    final List<RouterDevice> html = await _devicesFromPages();
     final Set<String> seen = <String>{};
     final List<RouterDevice> out = <RouterDevice>[];
-    for (final RouterDevice d in <RouterDevice>[...wifi, ...lan]) {
+    for (final RouterDevice d in <RouterDevice>[...wifi, ...lan, ...html]) {
       final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
       if (seen.add(key)) out.add(d);
     }
     return out;
+  }
+
+  /// بيقرا صفحات HTML/JSON بتاعة واجهة ZTE ويستخرج الأجهزة منها.
+  Future<List<RouterDevice>> _devicesFromPages() async {
+    final List<RouterDevice> out = <RouterDevice>[];
+    for (final String path in devicePages) {
+      try {
+        final String body = await _get('/' + path);
+        final List<RouterDevice> found = parseDeviceHtml(body);
+        deviceProbe.add(
+          path + ' · ' + body.length.toString() + ' حرف · أجهزة: ' + found.length.toString(),
+        );
+        for (final RouterDevice d in found) {
+          final String key = d.mac.isNotEmpty ? d.mac.toLowerCase() : '${d.ip}|${d.name}';
+          bool exists = false;
+          for (final RouterDevice e in out) {
+            final String ek = e.mac.isNotEmpty ? e.mac.toLowerCase() : '${e.ip}|${e.name}';
+            if (ek == key) exists = true;
+          }
+          if (!exists) out.add(d);
+        }
+      } catch (e) {
+        deviceProbe.add(path + ' · فشل: ' + _snippet(e.toString()));
+      }
+    }
+    return out;
+  }
+
+  /// بيستخرج الأجهزة من HTML صفحة (جدول) أو من JSON جواها.
+  /// الاعتماد على وجود MAC صحيح، مش على أسماء الأعمدة.
+  static List<RouterDevice> parseDeviceHtml(String body) {
+    final RegExp macRe = RegExp(r'([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}');
+    final RegExp ipRe = RegExp(r'\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b');
+    final List<RouterDevice> out = <RouterDevice>[];
+    final Set<String> seen = <String>{};
+
+    final Iterable<RegExpMatch> rows = RegExp(
+      r'<tr[^>]*>([\s\S]*?)</tr>',
+      caseSensitive: false,
+    ).allMatches(body);
+    for (final RegExpMatch row in rows) {
+      final String html = row.group(1) ?? '';
+      final RegExpMatch? macMatch = macRe.firstMatch(html);
+      if (macMatch == null) continue;
+      final String mac = macMatch.group(0)!;
+      if (!seen.add(mac.toLowerCase())) continue;
+      final List<String> cells = <String>[];
+      for (final RegExpMatch cell in RegExp(
+        r'<t[dh][^>]*>([\s\S]*?)</t[dh]>',
+        caseSensitive: false,
+      ).allMatches(html)) {
+        cells.add(_plainText(cell.group(1) ?? ''));
+      }
+      if (cells.isEmpty) cells.add(_plainText(html));
+      String ip = '';
+      String name = '';
+      String band = '';
+      for (final String c in cells) {
+        if (c.isEmpty) continue;
+        final RegExpMatch? m = ipRe.firstMatch(c);
+        if (ip.isEmpty && m != null && !c.contains(':')) ip = m.group(1)!;
+        if (band.isEmpty && (c.contains('2.4') || c.contains('5G') || c.contains('5GHz'))) {
+          band = c;
+        }
+        if (name.isEmpty && !c.contains(mac) && ipRe.firstMatch(c) == null) {
+          name = c;
+        }
+      }
+      out.add(RouterDevice(
+        name: name.isEmpty ? mac : name,
+        ip: ip,
+        mac: mac,
+        band: band,
+      ));
+    }
+    return out;
+  }
+
+  static String _plainText(String html) {
+    return html
+        .replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 
   Future<List<RouterDevice>> _devicesFrom(String tag) async {

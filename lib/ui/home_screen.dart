@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../net/local_net.dart';
 import '../zte/models.dart';
 import '../zte/zte_client.dart';
 import 'control_screen.dart';
@@ -31,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<KeyValue> _info = const <KeyValue>[];
   List<WifiNetwork> _networks = const <WifiNetwork>[];
   Map<String, String> _facts = const <String, String>{};
+  List<String> _myIps = const <String>[];
 
   String _filter = 'الكل';
 
@@ -91,12 +93,14 @@ class _HomeScreenState extends State<HomeScreen> {
       final line = await widget.client.lineStats();
       final info = await widget.client.deviceInfo();
       final Map<String, String> facts = await widget.client.readNetworkFacts();
+      final List<String> myIps = await LocalNet.ownAddresses();
       if (!mounted) return;
       setState(() {
         _devices = devices;
         _line = line;
         _info = info;
         _facts = facts;
+        _myIps = myIps;
         _loading = false;
       });
     } catch (e) {
@@ -254,6 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               if (d.ip.isNotEmpty) d.ip,
                               if (d.mac.isNotEmpty) d.mac,
                               if (d.band.isNotEmpty) d.band,
+                              if (_myIps.contains(d.ip)) 'ده جهازك',
                               if (d.connectedFor != null) 'متصل من ${d.connectedFor}',
                             ].join(' · ')),
                             if (d.hasTraffic)

@@ -778,13 +778,10 @@ class ZteClient {
         return const <RouterDevice>[];
       }
       final List<RouterDevice> found = parseDeviceHtml(body);
-      int rows = 0;
-      for (final RegExpMatch m in RegExp(
+      final int rows = RegExp(
         r'<tr[^>]*>',
         caseSensitive: false,
-      ).allMatches(body)) {
-        rows++;
-      }
+      ).allMatches(body).length;
       deviceProbe.add(
         'GET / (الصفحة الرئيسية) · HTTP ' + res.statusCode.toString() + ' · ' +
             body.length.toString() + ' حرف · صفوف الجدول: ' + rows.toString() +
@@ -931,22 +928,38 @@ class ZteClient {
       String ip = '';
       String name = '';
       String band = '';
+      String port = '';
       for (final String c in cells) {
         if (c.isEmpty) continue;
+        final String low = c.toLowerCase();
         final RegExpMatch? m = ipRe.firstMatch(c);
-        if (ip.isEmpty && m != null && !c.contains(':')) ip = m.group(1)!;
+        if (ip.isEmpty && m != null && !c.contains(':') && !low.contains('mac')) {
+          ip = m.group(1)!;
+        }
         if (band.isEmpty && (c.contains('2.4') || c.contains('5G') || c.contains('5GHz'))) {
           band = c;
         }
-        if (name.isEmpty && !c.contains(mac) && ipRe.firstMatch(c) == null) {
+        if (port.isEmpty &&
+            (low.contains('ssid') || low.startsWith('lan') || low.contains('usb'))) {
+          port = c;
+        }
+        if (name.isEmpty &&
+            !c.contains(mac) &&
+            ipRe.firstMatch(c) == null &&
+            !low.contains('mac') &&
+            !low.contains('ssid')) {
           name = c;
         }
       }
+      // عمود Port بيقول الشبكة: SSID = واي فاي، LAN/USB = سلكي.
+      final String where = port.isNotEmpty
+          ? port
+          : (band.isNotEmpty ? band : '');
       out.add(RouterDevice(
         name: name.isEmpty ? mac : name,
         ip: ip,
         mac: mac,
-        band: band,
+        band: where,
       ));
     }
     if (out.isEmpty) {

@@ -96,6 +96,11 @@ class ZteClient {
   /// خطوات الدخول كما حصلت فعلًا، للعرض في «تفاصيل تقنية».
   List<String> loginTrace = <String>[];
 
+  /// بيانات الدخول في الذاكرة بس (مش بتتكتب في أي مكان)، عشان إعادة دخول صامتة
+  /// لو الراوتر قال SessionTimeout.
+  String? _usernameMemo;
+  String? _passwordMemo;
+
   /// أي كتابة مسموحة بس لو الإصدار معروف ومطابق تمامًا، وفي النسخة دي
   /// مفيش أي كتابة أصلاً.
   bool get writesAllowed => false;
@@ -182,6 +187,7 @@ class ZteClient {
           'Cookie': _cookies.entries.map((MapEntry<String, String> e) => '${e.key}=${e.value}').join('; '),
         'Referer': '$baseUrl/',
         'X-Requested-With': 'XMLHttpRequest',
+        'Accept': 'text/xml, application/xml, text/html, */*',
       };
 
   Future<void> _throttle() async {
@@ -195,10 +201,22 @@ class ZteClient {
   void _storeCookies(http.Response r) {
     final String? raw = r.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
-    for (final String part in raw.split(',')) {
-      final String kv = part.split(';').first.trim();
-      final int i = kv.indexOf('=');
-      if (i > 0) _cookies[kv.substring(0, i)] = kv.substring(i + 1);
+    _parseCookies(raw);
+  }
+
+  /// كوكيز الراوتر: ممكن تيجي كذا واحدة في نفس الهيدر، وفيه فاصلة جوه Expires.
+  void _parseCookies(String raw) {
+    final List<String> parts = raw.split(RegExp(r',\s*(?=[A-Za-z0-9_\-]+=)'));
+    for (final String part in parts) {
+      final String first = part.split(';').first.trim();
+      final int i = first.indexOf('=');
+      if (i <= 0) continue;
+      final String name = first.substring(0, i).trim();
+      final String value = first.substring(i + 1).trim();
+      if (name.isEmpty) continue;
+      final String low = name.toLowerCase();
+      if (low == 'expires' || low == 'path' || low == 'domain' || low == 'max-age') continue;
+      _cookies[name] = value;
     }
   }
 
@@ -349,8 +367,50 @@ class ZteClient {
     _closed = true;
     _cookies.clear();
     _sessionToken = null;
+    _usernameMemo = null;
+    _passwordMemo = null;
     _loggedIn = false;
     _http.close();
+  }
+
+  /// هل الرد بيقول إن الجلسة انتهت؟
+  static bool isSessionTimeout(String body) =>
+      body.contains('SessionTimeout') || body.contains('Session Timeout');
+
+  /// قيمة IF_ERRORSTR في رد الراوتر، للعرض في التشخيص.
+  static String errorStr(String body) {
+    final RegExpMatch? m = RegExp(
+      r'<IF_ERRORSTR>\s*(?:<!\[CDATA\[)?\s*([A-Za-z0-9_]+)',
+    ).firstMatch(body);
+    if (m != null) return m.group(1)!;
+    final RegExpMatch? j = RegExp(r'"IF_ERRORSTR"\s*:\s*"([A-Za-z0-9_]+)"').firstMatch(body);
+    return j == null ? '' : j.group(1)!;
+  }
+
+  /// طلب ajax بهيدرز ZTE وتوكن السيشن، مع إعادة دخول صامتة مرة واحدة.
+  Future<http.Response> _ajaxGet(String pathAndQuery) async {
+    http.Response res = await _sendAjax(pathAndQuery);
+    if (isSessionTimeout(res.body) && _usernameMemo != null && _passwordMemo != null) {
+      try {
+        await login(username: _usernameMemo!, password: _passwordMemo!);
+        res = await _sendAjax(pathAndQuery);
+      } catch (_) {}
+    }
+    return res;
+  }
+
+  Future<http.Response> _sendAjax(String pathAndQuery) async {
+    String path = pathAndQuery;
+    final String ts = DateTime.now().millisecondsSinceEpoch.toString();
+    final String sep = path.contains('?') ? '&' : '?';
+    if (_sessionToken != null && _sessionToken!.isNotEmpty && !path.contains('_sessionTOKEN')) {
+      path += sep + '_sessionTOKEN=' + _sessionToken!;
+    }
+    path += (path.contains('?') ? '&' : '?') + '_=' + ts;
+    final http.Request request = http.Request('GET', _requestUri(path))
+      ..headers.addAll(_headers)
+      ..followRedirects = false;
+    return _send(request, const Duration(seconds: 12));
   }
 
   Future<void> login({required String username, required String password}) async {
@@ -439,6 +499,8 @@ class ZteClient {
     }
     _loginFailures = 0;
     _loggedIn = true;
+    _usernameMemo = username;
+    _passwordMemo = password;
   }
 
   /// الراوتر بيعرض مفتاح عام لو الدخول بتاعه RSA.
@@ -825,8 +887,10 @@ class ZteClient {
           continue;
         }
         final List<RouterDevice> found = parseDeviceHtml(body);
+        final String err = errorStr(body);
         String line = path + ' · HTTP ' + res.statusCode.toString() + ' · ' +
-            body.length.toString() + ' حرف · أجهزة: ' + found.length.toString();
+            body.length.toString() + ' حرف · أجهزة: ' + found.length.toString() +
+            (err.isEmpty ? '' : ' · IF_ERRORSTR: ' + err);
         if (res.statusCode == 200 && !peeked) {
           peeked = true;
           line += '\n  أول الرد: ' + _snippet(body);
@@ -892,12 +956,7 @@ class ZteClient {
   }
 
   /// زي _get بس بترجع كود الرد كمان، عشان التشخيص.
-  Future<http.Response> _getFull(String pathAndQuery) async {
-    final http.Request request = http.Request('GET', _requestUri(pathAndQuery))
-      ..headers.addAll(_headers)
-      ..followRedirects = false;
-    return _send(request, const Duration(seconds: 12));
-  }
+  Future<http.Response> _getFull(String pathAndQuery) => _ajaxGet(pathAndQuery);
 
   /// بيستخرج الأجهزة من HTML صفحة (جدول) أو من JSON جواها.
   /// الاعتماد على وجود MAC صحيح، مش على أسماء الأعمدة.

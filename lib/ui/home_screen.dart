@@ -30,6 +30,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<KeyValue> _line = const <KeyValue>[];
   List<KeyValue> _info = const <KeyValue>[];
   List<WifiNetwork> _networks = const <WifiNetwork>[];
+  Map<String, String> _facts = const <String, String>{};
 
   String _filter = 'الكل';
 
@@ -89,11 +90,13 @@ class _HomeScreenState extends State<HomeScreen> {
       final devices = await widget.client.devices();
       final line = await widget.client.lineStats();
       final info = await widget.client.deviceInfo();
+      final Map<String, String> facts = await widget.client.readNetworkFacts();
       if (!mounted) return;
       setState(() {
         _devices = devices;
         _line = line;
         _info = info;
+        _facts = facts;
         _loading = false;
       });
     } catch (e) {
@@ -425,11 +428,109 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// بيدوّر على حقل في بيانات الشبكة بأي كلمة من الكلمات، وبيرجع أول قيمة.
+  String? _fact(List<String> keys) {
+    for (final String key in keys) {
+      final String k = key.toLowerCase();
+      for (final MapEntry<String, String> e in _facts.entries) {
+        if (e.key.toLowerCase().contains(k) && e.value.trim().isNotEmpty) {
+          return e.value.trim();
+        }
+      }
+    }
+    return null;
+  }
+
+  Widget _networkCard(ThemeData theme) {
+    final List<List<String>> rows = <List<String>>[
+      <String>['RSRP', _fact(<String>['rsrp']) ?? ''],
+      <String>['RSRQ', _fact(<String>['rsrq']) ?? ''],
+      <String>['SINR', _fact(<String>['sinr']) ?? ''],
+      <String>['RSSI', _fact(<String>['rssi']) ?? ''],
+      <String>['نوع الشبكة', _fact(<String>['network type', 'nettype', 'network_type', 'rat']) ?? ''],
+      <String>['الباند', _fact(<String>['band']) ?? ''],
+      <String>['المشغل', _fact(<String>['operator', 'plmn', 'spn']) ?? ''],
+      <String>['حالة الاتصال', _fact(<String>['connection status', 'connect status', 'ps state']) ?? ''],
+      <String>['مدة الاتصال', _fact(<String>['connect time', 'uptime', 'duration']) ?? ''],
+    ].where((List<String> r) => r[1].isNotEmpty).toList();
+
+    if (rows.isEmpty) {
+      final List<String> probe = widget.client.statusProbe;
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('حالة الشبكة', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 6),
+              const Text('غير متاح على الموديل ده: الراوتر مش بيرجّع قوة إشارة ولا نوع شبكة في الصفحات المتاحة.'),
+              if (probe.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                const Text('صفحات الحالة اللي اتجربت:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                const SizedBox(height: 4),
+                SelectableText(
+                  probe.join('\n'),
+                  style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('حالة الشبكة', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            ...rows.map((List<String> r) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(child: Text(r[0], style: theme.textTheme.bodyMedium)),
+                      Text(r[1], style: theme.textTheme.titleSmall),
+                    ],
+                  ),
+                )),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _lineTab(ThemeData theme) {
     if (_line.isEmpty) {
-      return _errorBox(
-        theme,
-        'مش قادرين نقرا أرقام الخط من الراوتر. جرّب تحديث، ولو فضلت فاضية ابعتلنا صورة من شاشة «فحص الراوتر».',
+      return ListView(
+        padding: const EdgeInsets.all(12),
+        children: <Widget>[
+          _networkCard(theme),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text('سرعة الخط', style: theme.textTheme.titleMedium),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'غير متاح على الموديل ده: الراوتر مش راوتر DSL، فمفيش أرقام تزامن خط أرضي يقراها.',
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'قياس التحميل والرفع الحقيقي محتاج سيرفر برّه الشبكة، والتطبيق مش بيكلم أي سيرفر خارجي.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       );
     }
     final double? down = _lineValue(<String>['DownstreamRate', 'DownCurrRate']);
@@ -580,7 +681,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: error != null
               ? Text(error)
               : blocked.isEmpty
-                  ? const Text('الراوتر مش بيدي قايمة حظر مقروءة دلوقتي.')
+                  ? const Text('غير متاح على الموديل ده: الراوتر مش بيرجّع قايمة الأجهزة المحظورة في الصفحات المتاحة.')
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: blocked
@@ -644,6 +745,18 @@ class _HomeScreenState extends State<HomeScreen> {
     return labels[key] ?? key;
   }
 
+  Widget _aboutRow(String label, String? value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: <Widget>[
+          Expanded(child: Text(label)),
+          Text(value == null || value.isEmpty ? 'غير متاح' : value),
+        ],
+      ),
+    );
+  }
+
   Widget _moreTab(ThemeData theme) {
     return ListView(
       padding: const EdgeInsets.all(12),
@@ -656,13 +769,28 @@ class _HomeScreenState extends State<HomeScreen> {
               children: <Widget>[
                 Text('حول', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
-                if (_info.isEmpty)
-                  const Text('بيانات الجهاز مش ظاهرة. شوف شاشة «فحص الراوتر».')
-                else
-                  ..._info.take(8).map((KeyValue kv) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: Text('${kv.key}: ${kv.value}'),
-                      )),
+                ...<Widget>[
+                  _aboutRow('الموديل', widget.client.model ?? _fact(<String>['model', 'devicename'])),
+                  _aboutRow('الفيرموير', _firmware ?? _fact(<String>['softwareversion', 'firmware'])),
+                  _aboutRow('الهاردوير', _fact(<String>['hardware', 'hwversion', 'hardwareversion'])),
+                  _aboutRow('وقت الراوتر', _fact(<String>['system time', 'current time', 'devicetime', 'time'])),
+                  _aboutRow('اسم الشبكة', _fact(<String>['ssid'])),
+                  if (_info.isEmpty && widget.client.model == null)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text('غير متاح على الموديل ده.'),
+                    )
+                  else
+                    ..._info
+                        .where((KeyValue kv) =>
+                            !kv.key.toLowerCase().contains('password') &&
+                            !kv.key.toLowerCase().contains('pwd'))
+                        .take(6)
+                        .map((KeyValue kv) => Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Text('${kv.key}: ${kv.value}'),
+                            )),
+                ],
               ],
             ),
           ),

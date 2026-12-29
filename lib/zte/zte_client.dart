@@ -643,6 +643,112 @@ class ZteClient {
   /// نتيجة كل محاولة قراءة صفحة أجهزة: المسار والطول وعدد الأجهزة اللي فيه.
   List<String> deviceProbe = <String>[];
 
+  /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
+  static const List<String> statusPages = <String>[
+    'getpage.gch?pid=1002&nextpage=status_lte.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_lte_status.t.gch',
+    'getpage.gch?pid=1002&nextpage=status_devicestatus.t.gch',
+    'getpage.gch?pid=1002&nextpage=net_wan_status.t.gch',
+    'getpage.gch?pid=1002&nextpage=status_wan.t.gch',
+    'getpage.gch?pid=1002&nextpage=status_lua.lua',
+  ];
+
+  /// نتيجة كل محاولة قراءة صفحة حالة: المسار وكود الرد وعدد الأزواج.
+  List<String> statusProbe = <String>[];
+
+  /// بيانات الشبكة كما قرأها التطبيق (عنوان الحقل ← القيمة).
+  Map<String, String> networkFacts = <String, String>{};
+
+  /// بيقرا صفحات الحالة ويجمع منها أزواج (عنوان، قيمة).
+  Future<Map<String, String>> readNetworkFacts() async {
+    statusProbe = <String>[];
+    networkFacts = <String, String>{};
+    final List<String> targets = <String>[];
+    for (final String p in <String>[...await _discoverStatusPaths(), ...statusPages]) {
+      if (!targets.contains(p)) targets.add(p);
+    }
+    for (final String path in targets) {
+      try {
+        final http.Response res = await _getFull('/' + path);
+        final String body = res.body;
+        if (body.contains('Frm_Logintoken') || body.contains('login_entry')) {
+          statusProbe.add(path + ' · HTTP ' + res.statusCode.toString() + ' · صفحة دخول');
+          continue;
+        }
+        final Map<String, String> pairs = parsePairs(body);
+        statusProbe.add(
+          path + ' · HTTP ' + res.statusCode.toString() + ' · ' +
+              body.length.toString() + ' حرف · حقول: ' + pairs.length.toString(),
+        );
+        for (final MapEntry<String, String> e in pairs.entries) {
+          networkFacts.putIfAbsent(e.key, () => e.value);
+        }
+      } catch (e) {
+        statusProbe.add(path + ' · فشل: ' + _snippet(e.toString()));
+      }
+    }
+    return networkFacts;
+  }
+
+  /// لينكات صفحات الحالة من صفحة الراوتر نفسها.
+  Future<List<String>> _discoverStatusPaths() async {
+    final List<String> out = <String>[];
+    try {
+      final String home = await _get('/');
+      final RegExp linkRe = RegExp(
+        r'(?:href|src|url)\s*=\s*[\x22\x27]([^\x22\x27]+)[\x22\x27]',
+        caseSensitive: false,
+      );
+      for (final RegExpMatch m in linkRe.allMatches(home)) {
+        final String raw = m.group(1)!;
+        final String low = raw.toLowerCase();
+        if (!(low.contains('status') || low.contains('lte') || low.contains('wan') || low.contains('signal'))) {
+          continue;
+        }
+        if (raw.startsWith('http') || raw.startsWith('//') || raw.startsWith('#')) continue;
+        final String path = raw.startsWith('/') ? raw.substring(1) : raw;
+        if (!out.contains(path)) out.add(path);
+        if (out.length >= 8) break;
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// بيستخرج أزواج (عنوان، قيمة) من جدول HTML أو متغيرات JS أو XML.
+  static Map<String, String> parsePairs(String body) {
+    final Map<String, String> out = <String, String>{};
+    for (final RegExpMatch row in RegExp(
+      r'<tr[^>]*>([\s\S]*?)</tr>',
+      caseSensitive: false,
+    ).allMatches(body)) {
+      final List<String> cells = <String>[];
+      for (final RegExpMatch c in RegExp(
+        r'<t[dh][^>]*>([\s\S]*?)</t[dh]>',
+        caseSensitive: false,
+      ).allMatches(row.group(1) ?? '')) {
+        cells.add(_plainText(c.group(1) ?? ''));
+      }
+      if (cells.length >= 2 &&
+          cells[0].isNotEmpty &&
+          cells[1].isNotEmpty &&
+          cells[0].length <= 48) {
+        out.putIfAbsent(cells[0], () => cells[1]);
+      }
+    }
+    for (final RegExpMatch m in RegExp(
+      "var\\s+([A-Za-z0-9_]{2,40})\\s*=\\s*[\"']([^\"']{1,120})[\"']",
+    ).allMatches(body)) {
+      out.putIfAbsent(m.group(1)!, () => m.group(2)!);
+    }
+    for (final RegExpMatch m in RegExp(
+      r'<ParaName>\s*([^<]{1,48})\s*</ParaName>\s*<ParaValue>\s*([^<]{1,120})\s*</ParaValue>',
+      caseSensitive: false,
+    ).allMatches(body)) {
+      out.putIfAbsent(m.group(1)!, () => m.group(2)!);
+    }
+    return out;
+  }
+
   Future<List<RouterDevice>> devices() async {
     deviceProbe = <String>[];
     final List<RouterDevice> wifi = await _devicesFrom('accessdev_ssiddev_lua.lua');

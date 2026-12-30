@@ -587,6 +587,12 @@ class ZteClient {
     } catch (_) {}
   }
 
+  /// هل الصفحة دي صفحة دخول؟
+  static bool looksLikeLogin(String html) =>
+      html.contains('type="password"') ||
+      html.contains('Frm_Password') ||
+      html.contains('_sessionTOKEN');
+
   Map<String, dynamic>? _jsonMap(String body) {
     final String t = body.trim();
     if (!t.startsWith('{')) return null;

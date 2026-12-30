@@ -1,7 +1,7 @@
 name: router_control
 description: تحكم محلي في راوتر ZTE H188A على شبكة البيت، بدون إنترنت ولا حسابات.
 publish_to: 'none'
-version: 0.1.40+40
+version: 0.1.41+41
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

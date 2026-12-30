@@ -110,6 +110,19 @@ class ZteClient {
   /// مفيش أي كتابة أصلاً.
   bool get writesAllowed => false;
 
+  /// بياخد جلسة الدخول من صفحة الراوتر اللي اتفتحت في الـWebView:
+  /// نفس الكوكيز ونفس التوكن، فباقي القراءات بتحصل بنفس الجلسة.
+  void adoptSession({required Map<String, String> cookies, String? sessionToken}) {
+    _cookies
+      ..clear()
+      ..addAll(cookies);
+    if (sessionToken != null && sessionToken.isNotEmpty) {
+      _sessionToken = sessionToken;
+    }
+    _loggedIn = _cookies.isNotEmpty || (_sessionToken?.isNotEmpty ?? false);
+    _loginFailures = 0;
+  }
+
   bool get isLoggedIn => _loggedIn;
   bool get isClosed => _closed;
   /// محاولة واحدة بس في كل تشغيل، عشان الراوتر بيعمل قفل بعد محاولتين.

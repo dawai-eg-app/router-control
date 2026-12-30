@@ -9,6 +9,7 @@ import '../net/router_models.dart';
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
 import 'raw_screen.dart';
+import 'web_login_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key});
@@ -37,8 +38,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _error;
   String? _detail;
   ZteClient? _client;
-  String _clientAddress = '';
-  String _clientScheme = 'http';
 
   @override
   void initState() {
@@ -111,7 +110,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _password.text = stored!;
       _remember = true;
     });
-    await _connect();
   }
 
   Future<void> _forgetPassword() async {
@@ -173,159 +171,35 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.dispose();
   }
 
-  Future<void> _connect() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-      _detail = null;
-    });
-
+  /// بيفتح صفحة الراوتر نفسها جوه التطبيق، عشان صفحة ZTE هي اللي تعمل الدخول.
+  void _openWebLogin() {
+    String address;
     try {
-      final String address = ZteClient.normalizeRouterIpv4(_address.text);
-      final String scheme = GatewayFinder.lastScheme[address] ?? 'http';
-      if (_client == null ||
-          _clientAddress != address ||
-          _clientScheme != scheme ||
-          _client!.isClosed) {
-        _client?.close();
-        _client = ZteClient(address, scheme: scheme);
-        _clientAddress = address;
-        _clientScheme = scheme;
-      }
-      final ZteClient client = _client!;
-      await client.login(username: _user.text.trim(), password: _password.text);
-      try {
-        await _store.write(key: 'last_network_prefix', value: LocalNet.subnetOf(address));
-        await _store.write(key: 'last_router_address', value: address);
-        if (_remember) {
-          await _store.write(key: 'admin_password', value: _password.text);
-        } else {
-          await _store.delete(key: 'admin_password');
-        }
-      } catch (_) {}
-      if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => HomeScreen(client: client)),
-      );
+      address = ZteClient.normalizeRouterIpv4(_address.text);
     } on FormatException {
-      SecurityDiagnostics.recordBlockedAddress();
-      if (mounted) {
-        setState(() => _error = 'اكتب عنوان IPv4 خاص بالشبكة المحلية فقط، مثل 192.168.1.1.');
-      }
-    } catch (e) {
-      if (!mounted) return;
-      final bool locked = e is ZteException && e.locked;
-      if (e is ZteException && e.authFailure) {
-        // الراوتر رد فعلًا ورفض الباسورد: ده مش فشل شبكة، ومفيش داعي نغيّر العنوان.
-        try {
-          await _store.delete(key: 'admin_password');
-        } catch (_) {}
-        if (!mounted) return;
-        setState(() {
-          _locked = locked;
-          _offerOtherAddress = false;
-          _error = e.message +
-              '\nالراوتر موجود ورد على الطلب، بس رفض الباسورد.\n'
-                  'الافتراضي على راوترات ZTE غالبًا admin / admin، أو الباسورد اللي على استيكر الراوتر. '
-                  'النسخة دي بتسمح بمحاولة دخول واحدة بس، عشان الراوتر بيعمل قفل بعد محاولتين. '
-                  'لو غلطت، اقفل التطبيق وافتحه تاني واستنى دقيقة.\n'
-                  'لو كان فيه باسورد محفوظ على الجهاز، اتمسح عشان تكتبه من جديد.';
-          _detail = _technical(e.detail);
-        });
-      } else if (locked) {
-        setState(() {
-          _error = e.toString();
-          _locked = true;
-          _offerOtherAddress = false;
-          _detail = _technical(e.detail);
-        });
-      } else {
-        await _diagnoseFailure(_address.text.trim(), e);
-      }
-    } finally {
-      _password.clear();
-      if (mounted) setState(() => _busy = false);
+      setState(() => _error = 'اكتب عنوان IPv4 خاص بالشبكة المحلية فقط، مثل 192.168.1.1.');
+      return;
     }
+    if (_user.text.trim().isEmpty || _password.text.isEmpty) {
+      setState(() => _error = 'اكتب اسم المستخدم والباسورد الأول.');
+      return;
+    }
+    final String user = _user.text.trim();
+    final String pass = _password.text;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WebLoginScreen(
+          address: address,
+          username: user,
+          password: pass,
+        ),
+      ),
+    );
   }
 
-  /// تفاصيل تقنية موحّدة: كود الرد والعنوان والموديل لو معروفين.
-  String _technical(String? base) {
-    final List<String> parts = <String>[];
-    if (base != null && base.isNotEmpty) parts.add(base);
-    final String? exchange = _client?.lastExchange;
-    if (exchange != null && exchange.isNotEmpty) parts.add('آخر تبادل: ' + exchange);
-    final String? model = _client?.model;
-    if (model != null && model.isNotEmpty) parts.add('الموديل: ' + model);
-    if (SecurityDiagnostics.events.isNotEmpty) {
-      parts.add('آخر حدث: ' + SecurityDiagnostics.events.last);
-    }
-    return parts.join('\n');
-  }
-
-  /// بيفرّق بين: مش على شبكة البيت خالص، أو على شبكة البيت والراوتر مش بيرد.
-  Future<void> _diagnoseFailure(String rawAddress, Object error) async {
-    // لو الاستثناء نفسه عنده سبب واضح (timeout / socket / tls / تحويل مرفوض)،
-    // بنعرضه هو بدل الرسالة العامة.
-    if (error is ZteException && error.detail != null) {
-      final String tech = _technical(error.detail);
-      if (!mounted) return;
-      setState(() {
-        _error = error.message;
-        _detail = tech;
-        _offerOtherAddress = true;
-      });
-      return;
-    }
-    final String detail = error is ZteException && error.detail != null
-        ? error.detail!
-        : error.toString();
-    String address = rawAddress;
-    try {
-      address = ZteClient.normalizeRouterIpv4(rawAddress);
-    } catch (_) {}
-    final List<String> subnets = await LocalNet.privateSubnets();
-    final String target = LocalNet.subnetOf(address);
-    String? lastPrefix;
-    try {
-      lastPrefix = await _store.read(key: 'last_network_prefix');
-    } catch (_) {}
-    if (!mounted) return;
-
-    if (subnets.isEmpty) {
-      setState(() {
-        _offerOtherAddress = false;
-        _error = 'إنت مش متصل بشبكة البيت. التطبيق مش شايف أي شبكة محلية على الموبايل. '
-            'فعّل الواي فاي واتصل بشبكة البيت، وبعدها جرّب تاني.';
-        _detail = detail;
-      });
-      return;
-    }
-
-    if (target.isNotEmpty && !subnets.contains(target)) {
-      final String now = subnets.map((String s) => '$s.x').join(' أو ');
-      final bool differentFromLast = lastPrefix != null &&
-          lastPrefix.isNotEmpty &&
-          !subnets.contains(lastPrefix);
-      setState(() {
-        _offerOtherAddress = true;
-        _error = 'إنت على شبكة تانية، مش الشبكة اللي فيها الراوتر $address.\n'
-            'شبكتك الحالية: $now.'
-            '${differentFromLast ? '\nودي مش زي آخر شبكة اتصلت منها ($lastPrefix.x).' : ''}'
-            '\nاتصل بشبكة البيت، أو جرّب عنوان الراوتر في الشبكة اللي انت عليها.';
-        _detail = detail;
-      });
-      return;
-    }
-
-    setState(() {
-      _offerOtherAddress = true;
-      _error = 'الراوتر مش موجود.\n'
-          'جرّبنا العنوان $address والموبايل على نفس الشبكة ($target.x)، '
-          'بس مفيش رد.\n'
-          'اتأكد إن الواي فاي متصل بشبكة البيت، وإن العنوان هو اللي على لابل الراوتر '
-          '(مش كل الراوترات 192.168.1.1)، وبعدها جرّب تاني.';
-      _detail = detail + '\nالطلب: http://' + address + ':80/';
-    });
+  /// الدخول بقى من صفحة الراوتر نفسها في الـWebView، مش بطلب نقلّده.
+  Future<void> _connect() async {
+    _openWebLogin();
   }
 
   Future<void> _pickOtherAddress() async {
@@ -572,18 +446,22 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ],
                   const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: (_busy || _locked) ? null : _connect,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: _busy
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('دخول'),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: (_busy || _locked) ? null : _openWebLogin,
+                      icon: const Icon(Icons.open_in_browser, size: 26),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text('دخول من صفحة الراوتر', style: TextStyle(fontSize: 18)),
+                      ),
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'بيفتح صفحة الراوتر نفسها جوه التطبيق، وهي اللي بتعمل الدخول. محاولة واحدة بس.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11),
                   ),
                 ],
               ),

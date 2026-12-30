@@ -39,6 +39,9 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   String _tokenSnippet = '';
   String _token = '';
   String _probeUrl = '';
+  String _tokenSources = '';
+  String _probeWith = '';
+  String _probeWithout = '';
 
   String get _startUrl => (_https ? 'https' : 'http') + '://' + widget.address + '/';
 
@@ -258,33 +261,110 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     );
   }
 
-  /// الفحص الحقيقي للجلسة: بنسأل الراوتر نفسه سؤال بيانات.
+  /// بيدوّر على التوكن في كل مكان ممكن في الصفحة (خانة مخفية، متغيّر عام، نص الصفحة).
+  Future<void> _scanTokens() async {
+    const String js = r"""
+(function(){
+  var out = {dom: '', globals: [], html: ''};
+  try {
+    var el = document.getElementById('_sessionTOKEN');
+    if (el && el.value) out.dom = el.value;
+  } catch (e) {}
+  try {
+    for (var k in window) {
+      try {
+        if (!/token/i.test(k)) continue;
+        var v = window[k];
+        if (typeof v === 'string' && v.length >= 4 && v.length <= 64) {
+          out.globals.push(k + '=' + v);
+          if (out.globals.length >= 6) break;
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
+  try {
+    var m = document.documentElement.outerHTML.match(/_sessionTOKEN[^A-Za-z0-9]{1,4}([A-Za-z0-9]{6,})/);
+    if (m) out.html = m[1];
+  } catch (e) {}
+  return JSON.stringify(out);
+})()
+""";
+    final Map<String, dynamic> r = await _eval(js);
+    if (!mounted) return;
+    final List<String> globals = (r['globals'] is List)
+        ? (r['globals'] as List).map((dynamic e) => e.toString()).toList()
+        : <String>[];
+    final String dom = (r['dom'] ?? '').toString();
+    final String fromHtml = (r['html'] ?? '').toString();
+    String picked = dom;
+    if (picked.isEmpty && globals.isNotEmpty) {
+      final int eq = globals.first.indexOf('=');
+      picked = eq > 0 ? globals.first.substring(eq + 1) : '';
+    }
+    if (picked.isEmpty) picked = fromHtml;
+    setState(() {
+      if (picked.isNotEmpty) _token = picked;
+      _tokenSources = <String>[
+        'خانة _sessionTOKEN: ' + (dom.isEmpty ? 'فاضية' : _short(dom)),
+        if (globals.isNotEmpty) 'متغيّرات: ' + globals.map(_shortVar).join(' · '),
+        if (fromHtml.isNotEmpty) 'من نص الصفحة: ' + _short(fromHtml),
+      ].join('\n');
+    });
+  }
+
+  String _short(String v) =>
+      v.length <= 8 ? v : v.substring(0, 8) + '…';
+
+  String _shortVar(String kv) {
+    final int eq = kv.indexOf('=');
+    if (eq <= 0) return kv;
+    return kv.substring(0, eq) + '=' + _short(kv.substring(eq + 1));
+  }
+
+  /// الفحص الحقيقي للجلسة: بنسأل الراوتر نفسه سؤال بيانات، مرة بالتوكن ومرة من غيره.
   /// SessionTimeout أو صفحة HTML = مش مسجّل دخول.
   Future<void> _checkSession() async {
-    final String path = '/?_type=menuData&_tag=devinfo_lua.lua' +
-        (_token.isEmpty ? '' : '&_sessionTOKEN=' + _token) +
-        '&_=' +
+    await _scanTokens();
+    final String base = '/?_type=menuData&_tag=devinfo_lua.lua&_=' +
         DateTime.now().millisecondsSinceEpoch.toString();
-    _probeUrl = path;
-    final String body = await _webFetch(path);
+    final String withToken =
+        _token.isEmpty ? base : '/?_type=menuData&_tag=devinfo_lua.lua&_sessionTOKEN=$_token&_=' +
+            DateTime.now().millisecondsSinceEpoch.toString();
+    _probeUrl = withToken;
+    final String a = await _webFetch(withToken);
+    final String b = _token.isEmpty ? '' : await _webFetch(base);
     if (!mounted) return;
-    final String low = body.trimLeft().toLowerCase();
-    final bool timeout = body.contains('SessionTimeout');
-    final bool html = low.startsWith('<!doctype') || low.startsWith('<html');
-    final bool ok = !timeout && !html && body.trim().startsWith('<');
+    final bool okA = _looksLikeData(a);
     setState(() {
-      _loggedIn = ok;
-      if (ok) {
-        _status = 'مسجّل دخول ✓ الراوتر قبِل الجلسة. دوس «افتح الشاشة الرئيسية».';
-      } else if (timeout) {
-        _status = 'مش مسجّل دخول: الراوتر رد SessionTimeout. '
-            'يعني الجلسة مش مفتوحة — اعمل دخول من الصفحة فوق.';
-      } else if (html) {
-        _status = 'مش مسجّل دخول: الراوتر رجّع صفحة بدل بيانات. اعمل دخول من الصفحة فوق.';
+      _probeWith = _describe(a);
+      _probeWithout = b.isEmpty ? '' : _describe(b);
+      _loggedIn = okA;
+      if (okA) {
+        _status = 'مسجّل دخول ✓ الراوتر قبِل الجلسة والبيانات بترجع.';
+      } else if (_token.isEmpty) {
+        _status = 'مش لاقي توكن في الصفحة، والراوتر بيرفض الجلسة. '
+            'شوف سطور التوكن تحت وصوّرها.';
       } else {
-        _status = 'مش مسجّل دخول: رد الراوتر مش بيانات. اعمل دخول من الصفحة فوق.';
+        _status = 'فيه توكن والراوتر لسه بيرفض. شوف نتيجتين الفحص تحت وصوّرها.';
       }
     });
+  }
+
+  bool _looksLikeData(String body) {
+    final String low = body.trimLeft().toLowerCase();
+    if (body.contains('SessionTimeout')) return false;
+    if (low.startsWith('<!doctype') || low.startsWith('<html')) return false;
+    return body.trim().startsWith('<') && body.trim().isNotEmpty;
+  }
+
+  String _describe(String body) {
+    final String low = body.trimLeft().toLowerCase();
+    if (body.isEmpty) return 'مفيش رد';
+    if (body.startsWith('RC_')) return body;
+    if (body.contains('SessionTimeout')) return 'SessionTimeout';
+    if (low.startsWith('<!doctype') || low.startsWith('<html')) return 'صفحة HTML';
+    final String t = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length <= 90 ? t : t.substring(0, 90) + '…';
   }
 
   /// بينفّذ طلب أجاكس من جوه صفحة الراوتر المفتوحة: الصفحة بتحط الكوكيز
@@ -441,6 +521,27 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                   if (_probeUrl.isNotEmpty)
                     Text(
                       'طلب الفحص: ' + _probeUrl,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
+                    ),
+                  if (_tokenSources.isNotEmpty)
+                    Text(
+                      _tokenSources,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
+                    ),
+                  if (_probeWith.isNotEmpty)
+                    Text(
+                      'مع التوكن: ' + _probeWith,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
+                    ),
+                  if (_probeWithout.isNotEmpty)
+                    Text(
+                      'من غير توكن: ' + _probeWithout,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),

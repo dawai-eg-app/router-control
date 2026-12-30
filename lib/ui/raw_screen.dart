@@ -29,6 +29,18 @@ class _RawScreenState extends State<RawScreen> {
 
   bool _readingLogin = false;
 
+  /// بيقرا صفحة الدخول ويستخرج كود التشفير (من غير أي محاولة دخول).
+  Future<void> _readLoginPage() async {
+    setState(() => _readingLogin = true);
+    try {
+      await widget.client.readLoginPageHints();
+    } catch (e) {
+      _snack('فشل: ' + e.toString());
+    }
+    if (!mounted) return;
+    setState(() => _readingLogin = false);
+  }
+
   /// بيشارك الملف المحفوظ (زرار منفصل).
   Future<void> _shareSaved() async {
     if (_savedPath.isEmpty) {

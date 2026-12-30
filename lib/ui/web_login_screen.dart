@@ -230,8 +230,8 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
               onWebViewCreated: (InAppWebViewController controller) {
                 _web = controller;
               },
-              onReceivedServerTrustAuthRequest:
-                  (InAppWebViewController controller, ServerTrustChallenge challenge) async {
+              onReceivedServerTrustAuthRequest: (InAppWebViewController controller,
+                  URLAuthenticationChallenge challenge) async {
                 // شهادة الراوتر موقّعة من نفسه، فلازم نقبلها وإلا الصفحة مش هتفتح.
                 return ServerTrustAuthResponse(
                   action: ServerTrustAuthResponseAction.PROCEED,

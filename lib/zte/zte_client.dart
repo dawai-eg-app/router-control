@@ -9,9 +9,6 @@ import 'package:xml/xml.dart';
 
 import 'models.dart';
 
-/// النسخة دي بتقرا بس: مفيش أي محاولة دخول، عشان الراوتر بيعمل قفل بعد محاولتين.
-const bool kLoginEnabled = false;
-
 class ZteException implements Exception {
   ZteException(
     this.message, {
@@ -115,7 +112,8 @@ class ZteClient {
 
   bool get isLoggedIn => _loggedIn;
   bool get isClosed => _closed;
-  bool get lockout => _loginFailures >= 2;
+  /// محاولة واحدة بس في كل تشغيل، عشان الراوتر بيعمل قفل بعد محاولتين.
+  bool get lockout => _loginFailures >= 1;
 
   static const List<String> accessObjCandidates = <String>[
     'OBJ_ACCESSDEV_ID',
@@ -454,10 +452,18 @@ class ZteClient {
     return _send(request, const Duration(seconds: 8));
   }
 
+  /// محاولة دخول واحدة بس، بالطريقة اللي صفحة الراوتر نفسها بتستخدمها:
+  /// POST /?_type=loginData&_tag=login_entry
+  ///   action=login
+  ///   Username = اسم المستخدم زي ما هو، من غير تشفير
+  ///   Password = sha256 hex (الباسورد + نص رد التوكن)
+  ///   _sessionTOKEN = قيمة الحقل المخفي في صفحة الدخول
+  /// النجاح = data.login_need_refresh في الرد. مفيش أي إعادة محاولة.
   Future<void> login({required String username, required String password}) async {
     if (lockout) {
       throw ZteException(
-        'الراوتر قفل المحاولات بعد محاولتين غلط. استنى دقيقة وجرّب تاني.',
+        'النسخة دي بتسمح بمحاولة دخول واحدة بس، والمحاولة اتستخدمت. '
+        'اقفل التطبيق وافتحه تاني، واستنى دقيقة قبل ما تجرّب.',
         locked: true,
       );
     }
@@ -478,40 +484,21 @@ class ZteClient {
     loginTrace = <String>[];
     loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
     loginTrace.add('الأصل: ' + origin);
-    loginTrace.add('توكن السيشن من الصفحة: ' + tokenHint);
-    if (page.toLowerCase().contains('captcha') || page.toLowerCase().contains('verifycode')) {
+    loginTrace.add('_sessionTOKEN من صفحة الدخول: ' + (_sessionToken ?? 'مفيش'));
+    if (page.toLowerCase().contains('captcha') ||
+        page.toLowerCase().contains('verifycode')) {
       loginTrace.add('الصفحة فيها كابتشا/كود تحقق.');
     }
-    if (page.contains('type="password"')) {
-      loginTrace.add('صفحة الدخول فيها خانة باسورد.');
-    }
-    final String? formToken = _findFormToken(page);
-    loginTrace.add('توكن الفورم (Frm_Logintoken): ' + (formToken == null ? 'مفيش' : 'موجود'));
     final List<String> fieldNames = _formFieldNames(page);
     if (fieldNames.isNotEmpty) loginTrace.add('حقول الصفحة: ' + fieldNames.join(', '));
     if (model != null) loginTrace.add('الموديل من الصفحة: ' + model!);
 
-    // طريقة الدخول بتتحدد من الصفحة نفسها: فورم Frm_Logintoken = ZTE القديم،
-    // غير كده = واجهة loginData الحديثة. محاولة واحدة بس، عشان الراوتر بيقفل.
-    if (formToken != null && _sessionToken == null) {
-      await _formLogin(username: username, password: password, formToken: formToken);
-      return;
-    }
-
-    // بنقرأ الطريقة اللي الراوتر بيعلنها، مش بنفترضها.
-    final bool rsaAdvertised = await _routerAdvertisesRsa();
-    if (rsaAdvertised) {
-      throw ZteException(
-        'الراوتر بيستخدم طريقة دخول مشفرة (RSA) مش مدعومة في النسخة دي، '
-        'ومش هنخمّن طريقة تانية.',
-      );
-    }
-
     final String tokenXml = await _get(
       '/?_type=loginData&_tag=login_token&_=${DateTime.now().millisecondsSinceEpoch}',
     );
-    loginTrace.add('رد التوكن: ' + _snippet(tokenXml));
     final String token = _xmlText(tokenXml);
+    loginTrace.add('رد التوكن: ' + _snippet(tokenXml));
+    loginTrace.add('نص التوكن: ' + token);
     if (token.isEmpty) {
       throw ZteException(
         'الراوتر مرجّعش توكن الدخول. جرّب تاني بعد شوية.',
@@ -519,56 +506,76 @@ class ZteClient {
       );
     }
 
-    // الصيغة المتفق عليها لراوترات ZXHN: base64( SHA-256(باسورد + توكن) ).
-    final String hash = base64Encode(
-      utf8.encode(sha256.convert(utf8.encode('$password$token')).toString()),
-    );
+    final String hash = sha256.convert(utf8.encode(password + token)).toString();
+    loginTrace.add('sha256(الباسورد + التوكن) = ' + hash);
+
     final Map<String, String> fields = <String, String>{
       'action': 'login',
-      'Frm_Username': username,
-      'Frm_Password': hash,
-      'Frm_Logintoken': token,
-      if (_sessionToken != null) '_sessionTOKEN': _sessionToken!,
+      'Username': username,
+      'Password': hash,
+      if (_sessionToken != null && _sessionToken!.isNotEmpty)
+        '_sessionTOKEN': _sessionToken!,
     };
-    loginSentBody = fields.entries
-        .map((MapEntry<String, String> e) =>
-            e.key + '=' + (e.key == 'Frm_Password' ? '***' : e.value))
-        .join('&');
-    final String resp = await _post('/?_type=loginData&_tag=login_entry', fields);
+    loginSentBody =
+        fields.entries.map((MapEntry<String, String> e) => e.key + '=' + e.value).join('&');
 
+    final String resp = await _post('/?_type=loginData&_tag=login_entry', fields);
     loginTrace.add('POST login_entry → ' + (lastExchange ?? 'من غير كود رد'));
     loginTrace.add('جسم الطلب: ' + loginSentBody);
-    loginTrace.add('Set-Cookie: ' +
-        (cookieLog.isEmpty ? 'مفيش' : cookieLog.join(' | ')));
-    if (resp.contains('loginErrMsg')) {
-      final RegExpMatch? m =
-          RegExp(r'"loginErrMsg"\s*:\s*"([^"]*)"').firstMatch(resp);
-      if (m != null) loginTrace.add('رسالة الراوتر: ' + m.group(1)!);
-    }
+    loginTrace.add('Set-Cookie: ' + (cookieLog.isEmpty ? 'مفيش' : cookieLog.join(' | ')));
     loginTrace.add('رد الدخول: ' + _snippet(resp));
-    final bool modernOk = _loginSucceeded(resp) || await _verifyLoggedIn();
-    if (!modernOk) {
+    loginTrace.add(
+      'رد الدخول كامل: ' +
+          (resp.length <= 1500 ? resp : resp.substring(0, 1500) + '…'),
+    );
+
+    final Map<String, dynamic>? root = _jsonMap(resp);
+    final Map<String, dynamic> data = _jsonMapOf(root == null ? null : root['data']);
+    final int lockingTime = _asInt(root == null ? null : root['lockingTime']);
+    final String promptMsg =
+        (root == null ? null : root['promptMsg'])?.toString() ?? data['promptMsg']?.toString() ?? '';
+    final dynamic refreshFlag = data['login_need_refresh'];
+    final bool needRefresh =
+        refreshFlag == true || refreshFlag == 1 || refreshFlag == '1';
+    final String sessToken =
+        (data['sess_token'] ?? (root == null ? null : root['sess_token']))?.toString() ?? '';
+    loginTrace.add('login_need_refresh = ' +
+        needRefresh.toString() +
+        ' · sess_token = ' +
+        (sessToken.isEmpty ? 'مفيش' : sessToken));
+    if (promptMsg.isNotEmpty) loginTrace.add('رسالة الراوتر: ' + promptMsg);
+
+    if (lockingTime > 0 || promptMsg.isNotEmpty) {
       _loginFailures += 1;
-      final String routerSay = _xmlText(resp);
       throw ZteException(
-        lockout
-            ? 'الباسورد غلط. الراوتر قفل المحاولات دلوقتي، استنى دقيقة وجرّب تاني.'
-            : 'الباسورد غلط. الراوتر موجود ورد، بس رفض الباسورد.',
+        'الراوتر قافل الدخول مؤقتًا: ' +
+            (promptMsg.isEmpty ? 'استنى ' + lockingTime.toString() + ' ثانية' : promptMsg),
+        locked: true,
+        authFailure: true,
+        detail: _traceDetail(resp),
+      );
+    }
+
+    if (!needRefresh && sessToken.isEmpty) {
+      _loginFailures += 1;
+      final String routerSay = promptMsg.isEmpty ? _xmlText(resp) : promptMsg;
+      throw ZteException(
+        'الدخول فشل. الراوتر موجود ورد، بس رفض البيانات.',
         locked: lockout,
         authFailure: true,
         detail: _traceDetail(routerSay.isEmpty ? resp : routerSay),
       );
     }
+
     _usernameMemo = username;
     _passwordMemo = password;
-
-    // التحقق الحقيقي: بعد الدخول الصفحة الرئيسية مش صفحة دخول.
-    bool ok = false;
-    String after = '';
+    _loginFailures = 0;
+    _loggedIn = true;
+    if (sessToken.isNotEmpty) _sessionToken = sessToken;
     try {
-      after = await _get('/');
-      ok = !looksLikeLogin(after);
-      loginTrace.add('الصفحة بعد الدخول: ' + (ok ? 'مش صفحة دخول' : 'لسه صفحة دخول'));
+      final String after = await _get('/');
+      loginTrace.add('الصفحة بعد الدخول: ' +
+          (looksLikeLogin(after) ? 'لسه صفحة دخول' : 'دخلنا، مش صفحة دخول'));
       loginTrace.add('كوكيز الجلسة: ' + (_cookies.isEmpty ? 'مفيش' : _cookies.keys.join(', ')));
       final String? fresh = _findSessionToken(after);
       if (fresh != null) {
@@ -576,42 +583,6 @@ class ZteClient {
         loginTrace.add('توكن بعد الدخول: ' + tokenHint);
       }
     } catch (_) {}
-
-    if (!ok) {
-      // محاولة تانية بصيغة LuQUID القياسية: POST / بـAction=Login.
-      final String token = _sessionToken ?? '';
-      final String formHash = base64Encode(
-        utf8.encode(sha256.convert(utf8.encode('$password$token')).toString()),
-      );
-      try {
-        final String formResp = await _post('/', <String, String>{
-          'Action': 'Login',
-          'Username': username,
-          'Password': formHash,
-          if (token.isNotEmpty) '_sessionTOKEN': token,
-        });
-        loginTrace.add('POST / Action=Login → ' + (lastExchange ?? ''));
-        loginTrace.add('رد Action=Login: ' + _snippet(formResp));
-        after = await _get('/');
-        ok = !looksLikeLogin(after);
-        loginTrace.add('الصفحة بعد Action=Login: ' + (ok ? 'مش صفحة دخول' : 'لسه صفحة دخول'));
-      } catch (e) {
-        loginTrace.add('POST / Action=Login فشل: ' + _snippet(e.toString()));
-      }
-    }
-
-    if (!ok) {
-      _loggedIn = false;
-      _loginFailures += 1;
-      throw ZteException(
-        'الدخول فشل: الراوتر رجّع صفحة الدخول تاني.',
-        authFailure: true,
-        detail: _traceDetail(after),
-      );
-    }
-
-    _loginFailures = 0;
-    _loggedIn = true;
   }
 
   /// الراوتر بيعرض مفتاح عام لو الدخول بتاعه RSA.
@@ -629,88 +600,30 @@ class ZteClient {
     return false;
   }
 
-  bool _loginSucceeded(String body) {
-    final String t = body.trim();
-    if (t.startsWith('{')) {
-      try {
-        final dynamic map = jsonDecode(t);
-        if (map is Map) {
-          if (map.containsKey('login_need_refresh')) return true;
-          final dynamic err = map['IF_ERRORSTR'];
-          if (err is String) return err.toUpperCase() == 'SUCC';
-        }
-      } catch (_) {}
-    }
-    if (t.startsWith('<') && !_hasDoctype(t)) {
-      try {
-        final XmlDocument doc = XmlDocument.parse(t);
-        for (final XmlElement el in doc.findAllElements('IF_ERRORSTR')) {
-          if (el.innerText.toUpperCase() == 'SUCC') return true;
-        }
-        for (final XmlElement el in doc.findAllElements('login_need_refresh')) {
-          return el.innerText.trim() == '0' || el.innerText.trim() == '1';
-        }
-      } catch (_) {}
-    }
-    return t.contains('SUCC');
-  }
-
-  /// بيبعت الدخول بصيغة ZTE القديمة: فورم Frm_* + base64(SHA-256(باسورد+توكن)).
-  Future<void> _formLogin({
-    required String username,
-    required String password,
-    required String formToken,
-  }) async {
-    final String hash = sha256.convert(utf8.encode('$password$formToken')).toString();
-    final String encoded = base64Encode(utf8.encode(hash));
-    final String resp = await _post('/', <String, String>{
-      'action': 'login',
-      'Frm_Username': username,
-      'Frm_Password': encoded,
-      'Frm_Logintoken': formToken,
-    });
-    loginTrace.add('POST / (فورم Frm_*) → ' + (lastExchange ?? 'من غير كود رد'));
-    loginTrace.add('رد الدخول: ' + _snippet(resp));
-    final bool ok = _loginSucceeded(resp) || await _verifyLoggedIn();
-    if (!ok) {
-      _loginFailures += 1;
-      throw ZteException(
-        lockout
-            ? 'الراوتر رفض الدخول وقفل المحاولات. استنى دقيقة وجرّب تاني.'
-            : 'الراوتر رفض الباسورد أو طريقة الدخول.',
-        locked: lockout,
-        authFailure: true,
-        detail: _traceDetail(resp),
-      );
-    }
-    _loginFailures = 0;
-    _loggedIn = true;
-  }
-
   /// هل الصفحة دي صفحة دخول؟
   static bool looksLikeLogin(String html) =>
       html.contains('type="password"') ||
       html.contains('Frm_Password') ||
       html.contains('_sessionTOKEN');
 
-  /// بعد الدخول بنتأكد بقراءة صفحة محمية، مش بالاعتماد على شكل الرد.
-  Future<bool> _verifyLoggedIn() async {
+  Map<String, dynamic>? _jsonMap(String body) {
+    final String t = body.trim();
+    if (!t.startsWith('{')) return null;
     try {
-      final String body = await _get(
-        '/?_type=menuData&_tag=devinfo_lua.lua&_=${DateTime.now().millisecondsSinceEpoch}',
-      );
-      if (isSessionTimeout(body)) return false;
-      final String err = errorStr(body);
-      if (err.isNotEmpty && err.toUpperCase() != 'SUCC') return false;
-      final String t = body.toLowerCase();
-      if (t.contains('frm_logintoken') || t.contains('login_entry')) return false;
-      if (body.contains('type="password"') || body.contains('Frm_Password')) return false;
-      return body.contains('OBJ_') ||
-          body.contains('Instance') ||
-          body.contains('IF_ERRORSTR>SUCC');
+      final dynamic v = jsonDecode(t);
+      return v is Map ? Map<String, dynamic>.from(v) : null;
     } catch (_) {
-      return false;
+      return null;
     }
+  }
+
+  Map<String, dynamic> _jsonMapOf(dynamic v) =>
+      v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{};
+
+  int _asInt(dynamic v) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return int.tryParse(v == null ? '' : v.toString()) ?? 0;
   }
 
   String _snippet(String raw) {
@@ -725,20 +638,6 @@ class ZteClient {
     if (say.isNotEmpty) parts.add('رد الراوتر: ' + say);
     if (model != null) parts.add('الموديل: ' + model!);
     return parts.join('\n');
-  }
-
-  /// توكن الفورم في واجهة ZTE القديمة.
-  String? _findFormToken(String html) {
-    final RegExpMatch? m = RegExp(
-      '''name=["']Frm_Logintoken["'][^>]*value=["']([^"']*)["']''',
-      caseSensitive: false,
-    ).firstMatch(html);
-    if (m != null && m.group(1)!.isNotEmpty) return m.group(1);
-    final RegExpMatch? m2 = RegExp(
-      r'''Frm_Logintoken["']?\s+value=["']([^"']+)["']''',
-      caseSensitive: false,
-    ).firstMatch(html);
-    return (m2 == null || m2.group(1)!.isEmpty) ? null : m2.group(1);
   }
 
   /// أسماء حقول الفورم في صفحة الدخول (أسماء بس، من غير أي قيم).

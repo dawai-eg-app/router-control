@@ -174,15 +174,6 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _connect() async {
-    if (!kLoginEnabled) {
-      setState(() {
-        _error = 'النسخة دي بتقرا بس: مفيش محاولة دخول، عشان الراوتر بيعمل قفل بعد محاولتين. '
-            'دوس زرار «فحص الراوتر» اللي فوق، وبعدين «اقرأ كود صفحة الدخول»، وابعت الصورة.';
-        _detail = null;
-        _offerOtherAddress = false;
-      });
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
@@ -236,7 +227,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
           _error = e.message +
               '\nالراوتر موجود ورد على الطلب، بس رفض الباسورد.\n'
                   'الافتراضي على راوترات ZTE غالبًا admin / admin، أو الباسورد اللي على استيكر الراوتر. '
-                  'الراوتر بيعمل قفل بعد محاولتين غلط، فخد وقتك قبل ما تجرّب تاني.\n'
+                  'النسخة دي بتسمح بمحاولة دخول واحدة بس، عشان الراوتر بيعمل قفل بعد محاولتين. '
+                  'لو غلطت، اقفل التطبيق وافتحه تاني واستنى دقيقة.\n'
                   'لو كان فيه باسورد محفوظ على الجهاز، اتمسح عشان تكتبه من جديد.';
           _detail = _technical(e.detail);
         });
@@ -405,7 +397,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'قراءة فقط — من غير أي دخول. جواه زرار «اقرأ كود صفحة الدخول».',
+                    'قراءة بس من غير أي تغيير. جواه زرار «اقرأ كود صفحة الدخول».',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12),
                   ),

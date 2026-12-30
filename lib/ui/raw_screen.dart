@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../zte/models.dart';
 import '../zte/scrubber.dart';
 import '../zte/zte_client.dart';
+import 'home_screen.dart';
 
 class RawScreen extends StatefulWidget {
   const RawScreen({super.key, required this.client});
@@ -28,6 +29,47 @@ class _RawScreenState extends State<RawScreen> {
   String _savedPath = '';
 
   bool _readingLogin = false;
+
+  final TextEditingController _user = TextEditingController(text: 'admin');
+  final TextEditingController _pass = TextEditingController();
+  bool _loggingIn = false;
+  String _loginStatus = '';
+
+  /// محاولة دخول واحدة بس من هنا، بنفس ترتيب الطلب اللي صفحة الراوتر بتستخدمه.
+  Future<void> _tryLogin() async {
+    if (_loggingIn) return;
+    final String user = _user.text.trim();
+    final String pass = _pass.text;
+    if (user.isEmpty || pass.isEmpty) {
+      _snack('اكتب اسم المستخدم والباسورد الأول.');
+      return;
+    }
+    setState(() {
+      _loggingIn = true;
+      _loginStatus = 'بيجرّب دخول واحد…';
+    });
+    String status;
+    try {
+      await widget.client.login(username: user, password: pass);
+      status = 'تم الدخول. الراوتر قبل البيانات.';
+    } on ZteException catch (e) {
+      status = e.message;
+    } catch (e) {
+      status = 'فشل: ' + e.toString();
+    }
+    _pass.clear();
+    if (!mounted) return;
+    setState(() {
+      _loggingIn = false;
+      _loginStatus = status;
+    });
+  }
+
+  void _openHome() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => HomeScreen(client: widget.client)),
+    );
+  }
 
   /// بيقرا صفحة الدخول ويستخرج كود التشفير (من غير أي محاولة دخول).
   Future<void> _readLoginPage() async {
@@ -129,6 +171,8 @@ class _RawScreenState extends State<RawScreen> {
     _tag.dispose();
     _inst.dispose();
     _view.dispose();
+    _user.dispose();
+    _pass.dispose();
     super.dispose();
   }
 
@@ -155,7 +199,69 @@ class _RawScreenState extends State<RawScreen> {
         children: <Widget>[
           const Text('الشاشة دي بتسأل الراوتر عن بياناته وبتعرض الرد، عشان نساعدك لو حاجة مش ظاهرة. مفيش أي تغيير في إعدادات الراوتر من هنا.'),
           const SizedBox(height: 6),
-          const Text('الأسماء والماكات والباسوردات وأرقام الأجهزة بتتشال تلقائيًا من العرض، فمفيش بيانات شخصية تطلع في صورة.'),
+          const Text('الردود الخام بتتشال منها الأسماء والماكات وأرقام الأجهزة تلقائيًا. الباسورد نفسه مش بيتعرض في أي مكان، اللي بيتبعت للراوتر بصمة منه بس.'),
+          const SizedBox(height: 8),
+          Card(
+            color: Theme.of(context).colorScheme.surfaceContainerHigh,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('محاولة دخول واحدة',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'النسخة دي بتسمح بمحاولة واحدة بس، عشان الراوتر بيعمل قفل بعد محاولتين. اتأكد من الباسورد قبل ما تدوس.',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _user,
+                    decoration: const InputDecoration(
+                      labelText: 'اسم المستخدم',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: _pass,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'الباسورد',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _loggingIn ? null : _tryLogin,
+                      icon: const Icon(Icons.login),
+                      label: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(_loggingIn ? 'بيجرّب…' : 'جرّب دخول واحد'),
+                      ),
+                    ),
+                  ),
+                  if (_loginStatus.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(_loginStatus,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                  ],
+                  if (widget.client.isLoggedIn) ...<Widget>[
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: _openHome,
+                      child: const Text('افتح الشاشة الرئيسية'),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
           Card(
             color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -189,7 +295,7 @@ class _RawScreenState extends State<RawScreen> {
                     ),
                     if (widget.client.loginSentBody.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 4),
-                      const Text('جسم طلب الدخول (الباسورد متخفي):',
+                      const Text('جسم طلب الدخول (بالبصمة مش الباسورد):',
                           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                       SelectableText(
                         widget.client.loginSentBody,

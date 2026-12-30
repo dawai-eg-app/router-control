@@ -7,8 +7,8 @@ import '../zte/zte_client.dart';
 import 'home_screen.dart';
 
 /// صفحة دخول الراوتر نفسها جوه التطبيق.
-/// إحنا مش بنقلّد الطلب: بنملا الخانتين في صفحة ZTE وندوس زرار الدخول بتاعها،
-/// فهي اللي بتحسب البصمة وتبعت الطلب بالكوكيز والترويسات الصح. مرة واحدة بس.
+/// إحنا مش بنقلّد الطلب ومش بندوس بالنيابة عن الصفحة: بنملا الخانات بس،
+/// وأحمد بيدوس زرار الدخول اللي في صفحة الراوتر بنفسه — زي المتصفح بالظبط.
 class WebLoginScreen extends StatefulWidget {
   const WebLoginScreen({
     super.key,
@@ -27,14 +27,16 @@ class WebLoginScreen extends StatefulWidget {
 
 class _WebLoginScreenState extends State<WebLoginScreen> {
   InAppWebViewController? _web;
-  bool _https = false;
-  bool _attempted = false;
+  bool _https = true;
   bool _busy = false;
   bool _loggedIn = false;
+  bool _prefilled = false;
   String _status = 'الصفحة بتحمّل…';
   String _url = '';
-  String _tokenSnippet = '';
   String _detail = '';
+  String _fields = '';
+  String _prefillInfo = '';
+  String _tokenSnippet = '';
 
   String get _startUrl => (_https ? 'https' : 'http') + '://' + widget.address + '/';
 
@@ -44,128 +46,169 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       _https = https;
       _status = 'بيفتح ' + _startUrl + ' …';
       _detail = '';
+      _fields = '';
     });
     if (c == null) return;
     await c.loadUrl(urlRequest: URLRequest(url: WebUri(_startUrl)));
   }
 
-  Future<void> _readState({bool afterAttempt = false}) async {
+  Future<Map<String, dynamic>> _eval(String js) async {
     final InAppWebViewController? c = _web;
-    if (c == null) return;
-    const String js = '''
+    if (c == null) return <String, dynamic>{};
+    String raw = '';
+    try {
+      raw = (await c.evaluateJavascript(source: js)).toString();
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+    try {
+      final dynamic decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  Future<void> _readState() async {
+    const String js = r'''
 (function(){
   var html = document.documentElement ? document.documentElement.outerHTML : '';
   var i = html.indexOf('_sessionTOKEN');
   var snip = i >= 0 ? html.substring(Math.max(0, i - 200), Math.min(html.length, i + 200)) : '';
-  var errEl = document.querySelector('#login_err, .login_err, .error, #errMsg, .errmsg');
-  var err = errEl ? (errEl.innerText || '').trim() : '';
   var bodyText = document.body ? (document.body.innerText || '') : '';
-  var m = bodyText.match(/You have login failed[^\\n]*/);
-  var hidden = [];
-  var inputs = document.querySelectorAll('input[type=hidden]');
-  for (var k = 0; k < inputs.length && k < 12; k++) {
-    hidden.push((inputs[k].name || inputs[k].id || '?') + '=' + (inputs[k].value || ''));
+  var m = bodyText.match(/You have login failed[^\n]*/);
+  var cap = false;
+  var els = document.querySelectorAll('input');
+  for (var k = 0; k < els.length; k++) {
+    var tag = ((els[k].id || '') + ' ' + (els[k].name || '')).toLowerCase();
+    if (tag.indexOf('captcha') >= 0 || tag.indexOf('verify') >= 0 || tag.indexOf('checkcode') >= 0) cap = true;
   }
   return JSON.stringify({
     url: location.href,
-    hasPassword: !!document.getElementById('Frm_Password'),
-    hasUser: !!document.getElementById('Frm_Username'),
-    err: err,
-    failMsg: m ? m[0] : '',
+    hasPassword: !!document.querySelector('input[type=password]'),
+    err: m ? m[0] : '',
     snip: snip,
-    title: document.title,
-    cookieLen: (document.cookie || '').length,
     htmlLen: html.length,
-    hidden: hidden
+    captcha: cap
   });
 })()
 ''';
-    String raw = '';
-    try {
-      raw = (await c.evaluateJavascript(source: js)).toString();
-    } catch (e) {
-      raw = '';
-    }
-    Map<String, dynamic> info = <String, dynamic>{};
-    try {
-      final dynamic decoded = jsonDecode(raw);
-      if (decoded is Map) info = Map<String, dynamic>.from(decoded);
-    } catch (_) {}
+    final Map<String, dynamic> info = await _eval(js);
     if (!mounted) return;
     final String url = info['url']?.toString() ?? '';
-    final String snip = info['snip']?.toString() ?? '';
-    final String err = (info['err'] ?? '').toString();
-    final String failMsg = (info['failMsg'] ?? '').toString();
     final bool hasPassword = info['hasPassword'] == true;
-    final String hidden = (info['hidden'] is List)
-        ? (info['hidden'] as List).map((dynamic e) => e.toString()).join(' · ')
-        : '';
+    final String err = (info['err'] ?? '').toString();
+    final String snip = info['snip']?.toString() ?? '';
     final String htmlLen = (info['htmlLen'] ?? '').toString();
     setState(() {
       if (url.isNotEmpty) _url = url;
       if (snip.isNotEmpty) _tokenSnippet = snip;
       _detail = <String>[
         if (htmlLen.isNotEmpty) 'حجم الصفحة: ' + htmlLen + ' حرف',
-        if (hidden.isNotEmpty) 'الحقول المخفية: ' + hidden,
+        if (info['captcha'] == true) 'الصفحة فيها خانة كود تحقق (كابتشا).',
       ].join('\n');
-      if (!afterAttempt) {
-        _status = hasPassword
-            ? 'صفحة الدخول ظاهرة. دوس «سجّل الدخول مرة واحدة».'
-            : 'الصفحة ظاهرة، بس مش صفحة دخول.';
-        return;
-      }
-      if (!hasPassword) {
-        _loggedIn = true;
-        _status = 'تم الدخول. الصفحة اللي ظهرت مش صفحة دخول.';
+      if (hasPassword) {
+        _status = _prefilled
+            ? 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.'
+            : 'صفحة الدخول ظاهرة. دوس «١. املأ الاسم والباسورد» وبعدين دوس زرار الدخول اللي فوق.';
       } else {
-        _status = 'الدخول فشل: صفحة الدخول ظهرت تاني.';
+        _loggedIn = true;
+        _status = 'الصفحة اللي ظاهرة مش صفحة دخول — يبقى الدخول نجح.';
       }
-      if (failMsg.isNotEmpty) _status += '\nالراوتر بيقول: ' + failMsg;
-      if (err.isNotEmpty) _status += '\nرسالة في الصفحة: ' + err;
+      if (err.isNotEmpty) _status += '\nالراوتر بيقول: ' + err;
     });
   }
 
-  Future<void> _attemptLogin() async {
+  Future<void> _prefill() async {
     final InAppWebViewController? c = _web;
-    if (c == null || _attempted || _busy) return;
+    if (c == null) return;
     setState(() {
       _busy = true;
-      _attempted = true;
-      _status = 'بيملا الخانتين ويدوس زرار الدخول بتاع الصفحة…';
+      _status = 'بيملا الخانات…';
     });
     final String userJs = jsonEncode(widget.username);
     final String passJs = jsonEncode(widget.password);
     final String js = '''
 (function(){
-  var u = document.getElementById('Frm_Username');
-  var p = document.getElementById('Frm_Password');
-  if (!u || !p) return 'no-form';
-  u.value = $userJs;
-  p.value = $passJs;
-  u.dispatchEvent(new Event('input', {bubbles:true}));
-  p.dispatchEvent(new Event('input', {bubbles:true}));
-  p.dispatchEvent(new Event('change', {bubbles:true}));
-  var b = document.querySelector('#loginBtn, .loginBtn, input[type=submit], button[type=submit], button[onclick*="login"], a[onclick*="login"], input[type=button]');
-  if (b) { b.click(); return 'clicked'; }
-  var f = document.forms && document.forms.length ? document.forms[0] : null;
-  if (f) { f.submit(); return 'submitted'; }
-  return 'no-button';
+  function set(el, v){
+    if(!el) return false;
+    try { el.focus(); } catch (e) {}
+    el.value = v;
+    try { el.dispatchEvent(new Event('input',{bubbles:true})); } catch (e) {}
+    try { el.dispatchEvent(new Event('change',{bubbles:true})); } catch (e) {}
+    try { el.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true})); } catch (e) {}
+    return true;
+  }
+  var u = document.getElementById('Frm_Username')
+        || document.querySelector('input[name="Frm_Username"]')
+        || document.querySelector('input[type=text]');
+  var p = document.querySelector('input[type=password]')
+        || document.getElementById('FakePassword')
+        || document.getElementById('Frm_Password');
+  var okU = set(u, $userJs);
+  var okP = set(p, $passJs);
+  return JSON.stringify({
+    user: u ? ((u.id || '') + '/' + (u.name || '') + '/' + (u.type || '')) : 'مفيش',
+    pass: p ? ((p.id || '') + '/' + (p.name || '') + '/' + (p.type || '')) : 'مفيش',
+    okUser: okU,
+    okPass: okP
+  });
 })()
 ''';
-    String res = '';
+    final Map<String, dynamic> r = await _eval(js);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _prefilled = (r['okUser'] == true) && (r['okPass'] == true);
+      _prefillInfo = 'خانة الاسم: ' +
+          (r['user'] ?? '؟').toString() +
+          ' · خانة الباسورد: ' +
+          (r['pass'] ?? '؟').toString();
+      _status = _prefilled
+          ? 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.'
+          : 'مقدرناش نملا الخانات. شوف «خانات الصفحة» تحت.';
+    });
+  }
+
+  /// بيوصف كل خانات وأزرار الصفحة (من غير أي دخول) عشان نعرف الصفحة بتبعت إيه.
+  Future<void> _dumpFields() async {
+    const String js = r'''
+(function(){
+  var rows = [];
+  var els = document.querySelectorAll('input, button, select, a[onclick], [onclick]');
+  for (var i = 0; i < els.length && i < 40; i++) {
+    var e = els[i];
+    var vis = true;
     try {
-      res = (await c.evaluateJavascript(source: js)).toString();
-    } catch (e) {
-      res = 'js-error';
-    }
-    await Future<void>.delayed(const Duration(seconds: 6));
+      var st = window.getComputedStyle(e);
+      vis = (st.display !== 'none' && st.visibility !== 'hidden' && e.offsetParent !== null);
+    } catch (err) {}
+    var line = e.tagName + ' | id=' + (e.id || '-') + ' | name=' + (e.name || '-') +
+      ' | type=' + (e.type || '-') + ' | ' + (vis ? 'ظاهر' : 'مخفي');
+    if (e.type === 'password') line += ' | طول القيمة=' + ((e.value || '').length);
+    var t = (e.innerText || '').replace(/\s+/g, ' ').trim();
+    if (t) line += ' | نص=' + t.substring(0, 24);
+    rows.push(line);
+  }
+  var forms = [];
+  for (var f = 0; f < document.forms.length && f < 6; f++) {
+    forms.push('form' + f + ': action=' + (document.forms[f].action || '-') +
+      ' method=' + (document.forms[f].method || '-') +
+      ' id=' + (document.forms[f].id || '-'));
+  }
+  return JSON.stringify({rows: rows, forms: forms});
+})()
+''';
+    final Map<String, dynamic> r = await _eval(js);
     if (!mounted) return;
-    setState(() => _busy = false);
-    await _readState(afterAttempt: true);
-    if (!mounted) return;
-    if (res == 'no-form' || res == 'no-button') {
-      setState(() => _status = 'ملقيناش خانة أو زرار الدخول في الصفحة (' + res + '). الصفحة اللي ظاهرة مش زي المتوقع.');
-    }
+    final List<String> rows = (r['rows'] is List)
+        ? (r['rows'] as List).map((dynamic e) => e.toString()).toList()
+        : <String>[];
+    final List<String> forms = (r['forms'] is List)
+        ? (r['forms'] as List).map((dynamic e) => e.toString()).toList()
+        : <String>[];
+    setState(() {
+      _fields = <String>[...forms, ...rows].join('\n');
+    });
   }
 
   /// بعد نجاح الدخول في الصفحة، بناخد الكوكيز والتوكن ونكمل بيهم في التطبيق.
@@ -184,13 +227,13 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     try {
       final InAppWebViewController? c = _web;
       if (c != null) {
-        final String js = '''
+        final dynamic t = await c.evaluateJavascript(source: r'''
 (function(){
   var t = document.getElementById('_sessionTOKEN');
   return t ? (t.value || '') : '';
 })()
-''';
-        token = (await c.evaluateJavascript(source: js)).toString();
+''');
+        token = t.toString();
       }
     } catch (_) {}
     if (!mounted) return;
@@ -219,13 +262,13 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       body: Column(
         children: <Widget>[
           Expanded(
+            flex: 3,
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
                 javaScriptCanOpenWindowsAutomatically: false,
-                mediaPlaybackRequiresUserGesture: true,
               ),
               onWebViewCreated: (InAppWebViewController controller) {
                 _web = controller;
@@ -241,96 +284,101 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                   WebResourceRequest request, WebResourceError error) async {
                 if (request.isForMainFrame != true) return;
                 if (!mounted) return;
-                setState(() {
-                  _status = 'الصفحة مكتبتش: ' + error.description;
-                });
+                setState(() => _status = 'الصفحة مكتبتش: ' + error.description);
               },
               onLoadStop: (InAppWebViewController controller, WebUri? url) async {
-                await _readState(afterAttempt: _attempted);
+                await _readState();
               },
             ),
           ),
-          Container(
-            width: double.infinity,
-            color: theme.colorScheme.surfaceContainerHighest,
-            padding: const EdgeInsets.all(10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text('النتيجة',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                const SizedBox(height: 4),
-                SelectableText(_status, style: const TextStyle(fontSize: 13)),
-                if (_url.isNotEmpty) ...<Widget>[
+          Expanded(
+            flex: 2,
+            child: Container(
+              width: double.infinity,
+              color: theme.colorScheme.surfaceContainerHighest,
+              padding: const EdgeInsets.all(10),
+              child: ListView(
+                children: <Widget>[
+                  const Text('النتيجة',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                   const SizedBox(height: 4),
-                  SelectableText('العنوان: ' + _url,
-                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
-                ],
-                if (_detail.isNotEmpty) ...<Widget>[
+                  SelectableText(_status, style: const TextStyle(fontSize: 13)),
+                  if (_url.isNotEmpty)
+                    SelectableText('العنوان: ' + _url,
+                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+                  if (_detail.isNotEmpty)
+                    SelectableText(_detail, style: const TextStyle(fontSize: 11)),
+                  if (_prefillInfo.isNotEmpty)
+                    SelectableText(_prefillInfo,
+                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _prefill,
+                    icon: const Icon(Icons.keyboard),
+                    label: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 10),
+                      child: Text('١. املأ الاسم والباسورد', style: TextStyle(fontSize: 16)),
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  SelectableText(_detail, style: const TextStyle(fontSize: 10)),
-                ],
-                const SizedBox(height: 8),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: (_attempted || _busy) ? null : _attemptLogin,
-                        icon: const Icon(Icons.login),
-                        label: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(_attempted ? 'المحاولة اتستخدمت' : 'سجّل الدخول مرة واحدة'),
+                  const Text(
+                    '٢. بعد كده دوس زرار الدخول اللي في صفحة الراوتر اللي فوق بنفسك — زي المتصفح. لو فيه كود تحقق اكتبه في الصفحة.',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _dumpFields,
+                          child: const Text('خانات الصفحة'),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => _readState(afterAttempt: _attempted),
-                        child: const Text('اقرأ حالة الصفحة'),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _readState,
+                          child: const Text('اقرأ حالة الصفحة'),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => _open(https: !_https),
-                        child: Text(_https ? 'افتح بـ http' : 'افتح بـ https'),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_loggedIn) ...<Widget>[
+                    ],
+                  ),
                   const SizedBox(height: 6),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.tonal(
+                  OutlinedButton(
+                    onPressed: () => _open(https: !_https),
+                    child: Text(_https ? 'افتح بـ http' : 'افتح بـ https'),
+                  ),
+                  if (_loggedIn) ...<Widget>[
+                    const SizedBox(height: 6),
+                    FilledButton.tonal(
                       onPressed: _openHome,
                       child: const Padding(
                         padding: EdgeInsets.symmetric(vertical: 6),
                         child: Text('افتح الشاشة الرئيسية بجلسة الصفحة'),
                       ),
                     ),
+                  ],
+                  if (_fields.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('خانات وأزرار الصفحة:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(_fields,
+                        style: const TextStyle(fontSize: 9, fontFamily: 'monospace')),
+                  ],
+                  if (_tokenSnippet.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('HTML حوالي _sessionTOKEN:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(_tokenSnippet,
+                        style: const TextStyle(fontSize: 9, fontFamily: 'monospace')),
+                  ],
+                  const SizedBox(height: 4),
+                  const Text(
+                    'الراوتر بيقفل الحساب دقيقة بعد محاولتين، فخد وقتك قبل ما تدوس دخول.',
+                    style: TextStyle(fontSize: 10),
                   ),
                 ],
-                if (_tokenSnippet.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 6),
-                  const Text('HTML حوالي _sessionTOKEN:',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                  SelectableText(
-                    _tokenSnippet,
-                    style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
-                  ),
-                ],
-                const SizedBox(height: 4),
-                const Text(
-                  'محاولة واحدة بس: الراوتر بيقفل الحساب دقيقة بعد محاولتين. الصفحة اللي فوق هي صفحة الراوتر نفسه.',
-                  style: TextStyle(fontSize: 10),
-                ),
-              ],
+              ),
             ),
           ),
         ],

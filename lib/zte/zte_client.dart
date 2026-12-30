@@ -9,6 +9,9 @@ import 'package:xml/xml.dart';
 
 import 'models.dart';
 
+/// النسخة دي بتقرا بس: مفيش أي محاولة دخول، عشان الراوتر بيعمل قفل بعد محاولتين.
+const bool kLoginEnabled = false;
+
 class ZteException implements Exception {
   ZteException(
     this.message, {
@@ -870,6 +873,85 @@ class ZteClient {
 
   /// هيدرات Set-Cookie اللي رجعت من الراوتر (مقتطعة).
   List<String> cookieLog = <String>[];
+
+  /// كود صفحة الدخول (جافاسكريبت) زي ما هو، لمعرفة التشفير الصح.
+  String loginPageJs = '';
+
+  /// الحقول المخفية في فورم الدخول.
+  List<String> loginHiddenFields = <String>[];
+
+  /// ملفات الجافاسكريبت اللي الصفحة بتحمّلها.
+  List<String> loginScriptFiles = <String>[];
+
+  /// بيقرا صفحة الدخول ويستخرج كود التشفير والحقول المخفية، من غير أي دخول.
+  Future<void> readLoginPageHints() async {
+    loginPageJs = '';
+    loginHiddenFields = <String>[];
+    loginScriptFiles = <String>[];
+    String page = '';
+    try {
+      page = await _get('/');
+    } catch (e) {
+      loginPageJs = 'GET / فشل: ' + e.toString();
+      return;
+    }
+    for (final RegExpMatch m in RegExp(
+      '''<input[^>]*type=["']hidden["'][^>]*>''',
+      caseSensitive: false,
+    ).allMatches(page)) {
+      loginHiddenFields.add(_snippet(m.group(0)!));
+      if (loginHiddenFields.length >= 12) break;
+    }
+    final List<String> needles = <String>[
+      'Frm_Password',
+      'base64',
+      'Frm_Logintoken',
+      'sha256',
+      'encrypt',
+    ];
+    final StringBuffer buf = StringBuffer();
+    for (final String n in needles) {
+      final int i = page.indexOf(n);
+      if (i < 0) {
+        buf.writeln('--- ' + n + ' --- مش موجود');
+        continue;
+      }
+      final int from = i > 200 ? i - 200 : 0;
+      final int to = i + 1400 < page.length ? i + 1400 : page.length;
+      buf.writeln('--- ' + n + ' ---');
+      buf.writeln(page.substring(from, to));
+      if (buf.length > 7000) break;
+    }
+    for (final RegExpMatch m in RegExp(
+      '''<script[^>]+src=["']([^"']+)["']''',
+      caseSensitive: false,
+    ).allMatches(page)) {
+      final String src = m.group(1)!;
+      if (!loginScriptFiles.contains(src)) loginScriptFiles.add(src);
+      if (loginScriptFiles.length >= 4) break;
+    }
+    // ملفات الجافاسكريبت الخارجية: بنجيب أول اتنين فيهم كلمة تشفير.
+    int fetched = 0;
+    for (final String src in loginScriptFiles) {
+      if (fetched >= 2) break;
+      try {
+        final String path = src.startsWith('/') ? src : '/' + src;
+        final String js = await _get(path);
+        if (!(js.contains('Frm_Password') ||
+            js.contains('base64') ||
+            js.contains('sha256') ||
+            js.contains('encrypt'))) {
+          continue;
+        }
+        fetched++;
+        buf.writeln('--- ملف ' + src + ' ---');
+        buf.writeln(js.length <= 2500 ? js : js.substring(0, 2500));
+      } catch (e) {
+        buf.writeln('--- ملف ' + src + ' فشل: ' + _snippet(e.toString()));
+      }
+    }
+    loginPageJs = buf.toString();
+  }
 
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[

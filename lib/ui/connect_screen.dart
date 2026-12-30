@@ -154,6 +154,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   Future<void> _connect() async {
+    if (!kLoginEnabled) {
+      setState(() {
+        _error = 'النسخة دي بتقرا بس: مفيش محاولة دخول، عشان الراوتر بيعمل قفل بعد محاولتين. '
+            'افتح «المزيد» ← «فحص الراوتر» واضغط «اقرأ كود صفحة الدخول» وابعت الصورة.';
+        _detail = null;
+        _offerOtherAddress = false;
+      });
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;

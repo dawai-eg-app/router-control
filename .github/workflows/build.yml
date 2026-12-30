@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.35 release after all checks pass
+        description: Publish v0.1.36 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.35
-      APP_BUILD_NUMBER: 35
+      APP_VERSION: 0.1.36
+      APP_BUILD_NUMBER: 36
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -302,9 +302,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.35
-          name: v0.1.35
+          tag_name: v0.1.36
+          name: v0.1.36
           body: |
+            قراءة فقط: النسخة دي مش بتحاول تسجل دخول خالص (الراوتر بيعمل قفل بعد محاولتين)، وفيها زرار «اقرأ كود صفحة الدخول» بيعرض كود التشفير والحقول المخفية وملفات JS من غير أي محاولة.
             الدخول (LuaQUID): طلب الدخول بقى بيبعت Frm_Username وFrm_Password=base64(sha256(باسورد+توكن)) وFrm_Logintoken=توكن الصفحة و_sessionTOKEN مع action=login، محاولة واحدة بس، وكل التفاصيل (جسم الطلب، Set-Cookie، التوكن، رسالة الراوتر) في «فحص الراوتر».
             التحقق من الدخول: التطبيق بقى يتأكد إن الصفحة بعد الدخول مش صفحة دخول (مش بس كود 200)، ولو لسه صفحة دخول بيجرب POST / بـAction=Login، ولو فشل بيقول «الدخول فشل» مع تبادل الدخول كامل في التشخيص (URL، كود الرد، الكوكيز، جسم الرد).
             التوكن: التطبيق بيستخرج _sessionTOKEN من صفحة الدخول ومن الصفحة بعد الدخول (بصيغ متعددة) وبيبعته في كل ajax كباراميتر وكهيدر، وبيعرض أول ٦ حروف منه وكوكيز الجلسة وجسم الرد في التشخيص.

@@ -27,6 +27,20 @@ class _RawScreenState extends State<RawScreen> {
   static const MethodChannel _channel = MethodChannel('router_control/system');
   String _savedPath = '';
 
+  bool _readingLogin = false;
+
+  /// بيقرا صفحة الدخول ويستخرج كود التشفير (من غير أي محاولة دخول).
+  Future<void> _readLoginPage() async {
+    setState(() => _readingLogin = true);
+    try {
+      await widget.client.readLoginPageHints();
+    } catch (e) {
+      _snack('فشل: ' + e.toString());
+    }
+    if (!mounted) return;
+    setState(() => _readingLogin = false);
+  }
+
   /// بيشارك الملف المحفوظ (زرار منفصل).
   Future<void> _shareSaved() async {
     if (_savedPath.isEmpty) {
@@ -191,6 +205,35 @@ class _RawScreenState extends State<RawScreen> {
                         style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
                       ),
                     ],
+                  ],
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: _readingLogin ? null : _readLoginPage,
+                    icon: const Icon(Icons.code),
+                    label: Text(_readingLogin ? 'بيقرا…' : 'اقرأ كود صفحة الدخول'),
+                  ),
+                  if (widget.client.loginHiddenFields.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('الحقول المخفية في الفورم:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(
+                      widget.client.loginHiddenFields.join('\n'),
+                      style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                  ],
+                  if (widget.client.loginScriptFiles.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text('ملفات JS: ' + widget.client.loginScriptFiles.join(' , '),
+                        style: const TextStyle(fontSize: 10)),
+                  ],
+                  if (widget.client.loginPageJs.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('كود صفحة الدخول:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(
+                      widget.client.loginPageJs,
+                      style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
+                    ),
                   ],
                   const SizedBox(height: 8),
                   Text('توكن الجلسة: ' + widget.client.tokenShort,

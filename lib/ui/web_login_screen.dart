@@ -252,6 +252,41 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     );
   }
 
+  /// بينفّذ طلب أجاكس من جوه صفحة الراوتر المفتوحة: الصفحة بتحط الكوكيز
+  /// والترويسات بتاعتها، وبعدين بنقرا الرد من متغيّر على الصفحة.
+  Future<String> _webFetch(String path) async {
+    final InAppWebViewController? c = _web;
+    if (c == null) return 'RC_NO_WEBVIEW';
+    final String p = jsonEncode(path);
+    try {
+      await c.evaluateJavascript(source: """
+(function(){
+  window.__rcFetch = null;
+  try {
+    fetch($p, {credentials:'include'})
+      .then(function(r){ return r.text(); })
+      .then(function(t){ window.__rcFetch = t; })
+      .catch(function(e){ window.__rcFetch = 'RC_ERROR:' + e; });
+  } catch (e) { window.__rcFetch = 'RC_ERROR:' + e; }
+  return 'started';
+})()
+""");
+    } catch (e) {
+      return 'RC_ERROR:' + e.toString();
+    }
+    for (int i = 0; i < 40; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      try {
+        final dynamic v = await c.evaluateJavascript(
+          source: "window.__rcFetch === null ? '' : String(window.__rcFetch)",
+        );
+        final String out = v == null ? '' : v.toString();
+        if (out.isNotEmpty) return out;
+      } catch (_) {}
+    }
+    return 'RC_TIMEOUT';
+  }
+
   /// بعد نجاح الدخول في الصفحة، بناخد الكوكيز والتوكن ونكمل بيهم في التطبيق.
   Future<void> _openHome() async {
     setState(() => _status = 'بنقرا جلسة الدخول من الصفحة…');
@@ -271,7 +306,10 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
         final dynamic t = await c.evaluateJavascript(source: r'''
 (function(){
   var t = document.getElementById('_sessionTOKEN');
-  return t ? (t.value || '') : '';
+  if (t && t.value) return t.value;
+  if (window._sessionTOKEN) return String(window._sessionTOKEN);
+  var m = document.documentElement.outerHTML.match(/_sessionTOKEN[^A-Za-z0-9]{1,4}([A-Za-z0-9]{6,})/);
+  return m ? m[1] : '';
 })()
 ''');
         token = t.toString();
@@ -283,6 +321,9 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       scheme: _https ? 'https' : 'http',
     );
     client.adoptSession(cookies: cookies, sessionToken: token);
+    // الأهم: طلبات البيانات بتتبعت من جوه الصفحة نفسها، فبتاخد جلسة الراوتر
+    // الحقيقية بدل ما نحاول ننقلها.
+    client.webFetch = _webFetch;
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => HomeScreen(client: client)),
     );

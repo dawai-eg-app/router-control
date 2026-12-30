@@ -227,36 +227,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.all(16),
                   children: <Widget>[
                     const Text('مفيش أجهزة ظاهرة دلوقتي.'),
-                    if (widget.client.deviceProbe.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      const Text('صفحات الأجهزة اللي اتجربت:',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      SelectableText(
-                        widget.client.deviceProbe.join('\n'),
-                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
-                      ),
-                    ],
-                    if (widget.client.pageHints.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      const Text('مقتطفات من الصفحة الرئيسية:',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      SelectableText(
-                        widget.client.pageHints.join('\n\n'),
-                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
-                      ),
-                    ],
-                    if (widget.client.pagePaths.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 12),
-                      const Text('مسارات مقترحة من الصفحة:',
-                          style: TextStyle(fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      SelectableText(
-                        widget.client.pagePaths.join('\n'),
-                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
-                      ),
-                    ],
+                    const SizedBox(height: 8),
+                    const Text(
+                      'اضغط «إعادة المحاولة» تحت. لو لسه مفيش أجهزة، '
+                      'افتح «المزيد» ← «فحص الراوتر» عشان تشوف الرد الخام وتبعته.',
+                      style: TextStyle(fontSize: 12),
+                    ),
                   ],
                 )
               : ListView.separated(

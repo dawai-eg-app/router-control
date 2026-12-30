@@ -119,9 +119,15 @@ class ZteClient {
     if (sessionToken != null && sessionToken.isNotEmpty) {
       _sessionToken = sessionToken;
     }
-    _loggedIn = _cookies.isNotEmpty || (_sessionToken?.isNotEmpty ?? false);
+    // إحنا واخدين الجلسة من صفحة الراوتر نفسها اللي المستخدم دخل فيها،
+    // فالجلسة موجودة حتى لو الكوكيز مخفية عن قراءتنا.
+    _loggedIn = true;
     _loginFailures = 0;
   }
+
+  /// لو اتحط، كل طلبات الأجاكس بتتبعت من جوه صفحة الراوتر المفتوحة نفسها،
+  /// فالصفحة هي اللي بتحط الكوكيز والتوكن بتاعها — مش إحنا.
+  Future<String> Function(String path)? webFetch;
 
   bool get isLoggedIn => _loggedIn;
   bool get isClosed => _closed;
@@ -459,6 +465,15 @@ class ZteClient {
       path += sep + '_sessionTOKEN=' + _sessionToken!;
     }
     path += (path.contains('?') ? '&' : '?') + '_=' + ts;
+    final Future<String> Function(String path)? viaPage = webFetch;
+    if (viaPage != null) {
+      final String body = await viaPage(path);
+      if (body.startsWith('RC_')) {
+        throw ZteException('الطلب من صفحة الراوتر فشل: ' + _snippet(body));
+      }
+      return http.Response(body, 200,
+          headers: <String, String>{'content-type': 'text/xml'});
+    }
     final http.Request request = http.Request('GET', _requestUri(path))
       ..headers.addAll(_headers)
       ..followRedirects = false;

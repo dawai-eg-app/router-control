@@ -478,13 +478,22 @@ class ZteClient {
     } catch (e) {
       throw ZteException('الراوتر مش بيرد على العنوان ده.', detail: e.toString());
     }
-    _sessionToken = _findSessionToken(page);
+    final String? hiddenSession = _hiddenValue(page, '_sessionTOKEN');
+    _sessionToken = hiddenSession != null && hiddenSession.isNotEmpty
+        ? hiddenSession
+        : _findSessionToken(page);
+    lastSessionTokenSent = _sessionToken ?? '';
     model = _findModel(page) ?? model;
 
     loginTrace = <String>[];
     loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
     loginTrace.add('الأصل: ' + origin);
-    loginTrace.add('_sessionTOKEN من صفحة الدخول: ' + (_sessionToken ?? 'مفيش'));
+    loginTrace.add('_sessionTOKEN من صفحة الدخول: ' +
+        (hiddenSession == null
+            ? 'الحقل مش موجود في الصفحة (هنبعته فاضي)'
+            : (hiddenSession.isEmpty
+                ? 'الحقل موجود وقيمته فاضية (هنبعته فاضي)'
+                : hiddenSession)));
     if (page.toLowerCase().contains('captcha') ||
         page.toLowerCase().contains('verifycode')) {
       loginTrace.add('الصفحة فيها كابتشا/كود تحقق.');
@@ -515,8 +524,7 @@ class ZteClient {
       'action': 'login',
       'Username': username,
       'Password': hash,
-      if (_sessionToken != null && _sessionToken!.isNotEmpty)
-        '_sessionTOKEN': _sessionToken!,
+      '_sessionTOKEN': _sessionToken ?? '',
     };
     loginSentBody =
         fields.entries.map((MapEntry<String, String> e) => e.key + '=' + e.value).join('&');
@@ -653,6 +661,23 @@ class ZteClient {
     return null;
   }
 
+  /// قيمة حقل مخفي بالاسم، حتى لو فاضية. بترجع null لو الحقل نفسه مش موجود.
+  String? _hiddenValue(String html, String name) {
+    final List<RegExp> tagPatterns = <RegExp>[
+      RegExp('<input[^>]*name=["\']' + name + '["\'][^>]*>', caseSensitive: false),
+      RegExp('<input[^>]*id=["\']' + name + '["\'][^>]*>', caseSensitive: false),
+    ];
+    for (final RegExp pattern in tagPatterns) {
+      for (final RegExpMatch m in pattern.allMatches(html)) {
+        final String tag = m.group(0)!;
+        final RegExpMatch? v =
+            RegExp('value=["\']([^"\']*)["\']', caseSensitive: false).firstMatch(tag);
+        return v == null ? '' : v.group(1)!;
+      }
+    }
+    return null;
+  }
+
   String? _findSessionToken(String html) {
     final List<RegExp> patterns = <RegExp>[
       RegExp('''name=["']_sessionTOKEN["'][^>]*value=["']([^"']+)["']''', caseSensitive: false),
@@ -762,6 +787,9 @@ class ZteClient {
 
   /// البصمة اللي اتبعتت في آخر محاولة دخول: sha256 hex (باسورد + توكن).
   String lastHash = '';
+
+  /// قيمة _sessionTOKEN اللي اتبعتت فعلًا في آخر محاولة (فاضية لو مش موجودة).
+  String lastSessionTokenSent = '';
 
   /// هيدرات Set-Cookie اللي رجعت من الراوتر (مقتطعة).
   List<String> cookieLog = <String>[];

@@ -251,6 +251,17 @@ class _RawScreenState extends State<RawScreen> {
                     Text(_loginStatus,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   ],
+                  if (widget.client.lastTokenText.isNotEmpty ||
+                      widget.client.lastHash.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Text(
+                      '_sessionTOKEN اللي اتبعت: ' +
+                          (widget.client.lastSessionTokenSent.isEmpty
+                              ? '(فاضي)'
+                              : widget.client.lastSessionTokenSent),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                    ),
+                  ],
                   if (widget.client.lastHash.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 10),
                     const Text('التوكن اللي الراوتر رجّعه:',

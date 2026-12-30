@@ -471,6 +471,13 @@ class ZteClient {
       if (body.startsWith('RC_')) {
         throw ZteException('الطلب من صفحة الراوتر فشل: ' + _snippet(body));
       }
+      final String low = body.trimLeft().toLowerCase();
+      if (low.startsWith('<!doctype') || low.startsWith('<html')) {
+        throw ZteException(
+          'الراوتر رجّع صفحة بدل بيانات — الجلسة مش مفتوحة. '
+          'لازم دخول من صفحة الراوتر الأول.',
+        );
+      }
       return http.Response(body, 200,
           headers: <String, String>{'content-type': 'text/xml'});
     }
@@ -740,6 +747,9 @@ class ZteClient {
 
   String _xmlText(String body) {
     final String t = body.trim();
+    final String low = t.toLowerCase();
+    // صفحة HTML مش XML، ومينفعش تتحلل كـXML.
+    if (low.startsWith('<!doctype') || low.startsWith('<html')) return '';
     if (t.startsWith('<') && !_hasDoctype(t)) {
       try {
         return XmlDocument.parse(t).rootElement.innerText.trim();

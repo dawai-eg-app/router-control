@@ -37,6 +37,8 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   String _fields = '';
   String _prefillInfo = '';
   String _tokenSnippet = '';
+  String _token = '';
+  String _probeUrl = '';
 
   String get _startUrl => (_https ? 'https' : 'http') + '://' + widget.address + '/';
 
@@ -82,13 +84,19 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     var tag = ((els[k].id || '') + ' ' + (els[k].name || '')).toLowerCase();
     if (tag.indexOf('captcha') >= 0 || tag.indexOf('verify') >= 0 || tag.indexOf('checkcode') >= 0) cap = true;
   }
+  var tok = '';
+  var tel = document.getElementById('_sessionTOKEN');
+  if (tel && tel.value) tok = tel.value;
+  else if (window._sessionTOKEN) tok = String(window._sessionTOKEN);
+  else { var tm = html.match(/_sessionTOKEN[^A-Za-z0-9]{1,4}([A-Za-z0-9]{6,})/); if (tm) tok = tm[1]; }
   return JSON.stringify({
     url: location.href,
     hasPassword: !!document.querySelector('input[type=password]'),
     err: m ? m[0] : '',
     snip: snip,
     htmlLen: html.length,
-    captcha: cap
+    captcha: cap,
+    token: tok
   });
 })()
 ''';
@@ -102,6 +110,8 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     setState(() {
       if (url.isNotEmpty) _url = url;
       if (snip.isNotEmpty) _tokenSnippet = snip;
+      final String tok = info['token']?.toString() ?? '';
+      if (tok.isNotEmpty) _token = tok;
       _detail = <String>[
         if (htmlLen.isNotEmpty) 'حجم الصفحة: ' + htmlLen + ' حرف',
         if (info['captcha'] == true) 'الصفحة فيها خانة كود تحقق (كابتشا).',
@@ -114,10 +124,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
         } else {
           _status = 'صفحة الدخول ظاهرة. دوس «١. املأ الاسم والباسورد» وبعدين دوس زرار الدخول اللي فوق.';
         }
-      } else {
-        _loggedIn = true;
-        _status = 'إنت داخل خلاص: الصفحة اللي ظاهرة مش صفحة دخول. '
-            'دوس الزرار الكبير تحت «افتح الشاشة الرئيسية».';
       }
       if (err.isNotEmpty) _status += '\nالراوتر بيقول: ' + err;
     });
@@ -252,6 +258,35 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     );
   }
 
+  /// الفحص الحقيقي للجلسة: بنسأل الراوتر نفسه سؤال بيانات.
+  /// SessionTimeout أو صفحة HTML = مش مسجّل دخول.
+  Future<void> _checkSession() async {
+    final String path = '/?_type=menuData&_tag=devinfo_lua.lua' +
+        (_token.isEmpty ? '' : '&_sessionTOKEN=' + _token) +
+        '&_=' +
+        DateTime.now().millisecondsSinceEpoch.toString();
+    _probeUrl = path;
+    final String body = await _webFetch(path);
+    if (!mounted) return;
+    final String low = body.trimLeft().toLowerCase();
+    final bool timeout = body.contains('SessionTimeout');
+    final bool html = low.startsWith('<!doctype') || low.startsWith('<html');
+    final bool ok = !timeout && !html && body.trim().startsWith('<');
+    setState(() {
+      _loggedIn = ok;
+      if (ok) {
+        _status = 'مسجّل دخول ✓ الراوتر قبِل الجلسة. دوس «افتح الشاشة الرئيسية».';
+      } else if (timeout) {
+        _status = 'مش مسجّل دخول: الراوتر رد SessionTimeout. '
+            'يعني الجلسة مش مفتوحة — اعمل دخول من الصفحة فوق.';
+      } else if (html) {
+        _status = 'مش مسجّل دخول: الراوتر رجّع صفحة بدل بيانات. اعمل دخول من الصفحة فوق.';
+      } else {
+        _status = 'مش مسجّل دخول: رد الراوتر مش بيانات. اعمل دخول من الصفحة فوق.';
+      }
+    });
+  }
+
   /// بينفّذ طلب أجاكس من جوه صفحة الراوتر المفتوحة: الصفحة بتحط الكوكيز
   /// والترويسات بتاعتها، وبعدين بنقرا الرد من متغيّر على الصفحة.
   Future<String> _webFetch(String path) async {
@@ -291,7 +326,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
   Future<void> _openHome() async {
     setState(() => _status = 'بنقرا جلسة الدخول من الصفحة…');
     Map<String, String> cookies = <String, String>{};
-    String token = '';
+    String token = _token;
     try {
       final List<Cookie> list = await CookieManager.instance().getCookies(
         url: WebUri(_startUrl),
@@ -369,6 +404,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
               },
               onLoadStop: (InAppWebViewController controller, WebUri? url) async {
                 await _readState();
+                await _checkSession();
               },
             ),
           ),
@@ -392,6 +428,22 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                  Text(
+                    'توكن الصفحة: ' +
+                        (_token.isEmpty
+                            ? 'مفيش'
+                            : _token.substring(0, _token.length < 8 ? _token.length : 8) + '…'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                  ),
+                  if (_probeUrl.isNotEmpty)
+                    Text(
+                      'طلب الفحص: ' + _probeUrl,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 9, fontFamily: 'monospace'),
                     ),
                   if (!_loggedIn) ...<Widget>[
                     const SizedBox(height: 6),

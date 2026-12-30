@@ -709,11 +709,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<RouterDevice> withTraffic =
         _devices.where((RouterDevice d) => d.hasTraffic).toList();
     if (withTraffic.isEmpty) {
-      final List<String> probe = widget.client.deviceProbe;
       return 'الراوتر مش بيدي استهلاك لكل جهاز في الصفحات المتاحة. '
           'صفحة WLAN Status بتعرض بايتات لكل شبكة (SSID) بس، مش لكل جهاز، '
-          'ومفيش أرقام مخترعة هنا.'
-          '${probe.isEmpty ? '' : '\n\nصفحات الأجهزة اللي اتجربت:\n' + probe.join('\n')}';
+          'ومفيش أرقام مخترعة هنا.';
     }
     int rx = 0;
     int tx = 0;

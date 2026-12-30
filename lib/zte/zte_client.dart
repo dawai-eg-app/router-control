@@ -889,12 +889,22 @@ class ZteClient {
     loginHiddenFields = <String>[];
     loginScriptFiles = <String>[];
     String page = '';
+    // المنفذ 80 الأول زي ما طلبنا، و443 احتياطي.
+    final String before = _scheme;
+    _scheme = 'http';
     try {
       page = await _get('/');
-    } catch (e) {
-      loginPageJs = 'GET / فشل: ' + e.toString();
-      return;
+    } catch (_) {
+      _scheme = 'https';
+      try {
+        page = await _get('/');
+      } catch (e) {
+        _scheme = before;
+        loginPageJs = 'GET / فشل: ' + e.toString();
+        return;
+      }
     }
+    loginPageJs = 'الأصل: ' + origin + '\n';
     for (final RegExpMatch m in RegExp(
       '''<input[^>]*type=["']hidden["'][^>]*>''',
       caseSensitive: false,

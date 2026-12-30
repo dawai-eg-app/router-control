@@ -8,6 +8,7 @@ import '../net/local_net.dart';
 import '../net/router_models.dart';
 import '../zte/zte_client.dart';
 import 'home_screen.dart';
+import 'raw_screen.dart';
 
 class ConnectScreen extends StatefulWidget {
   const ConnectScreen({super.key});
@@ -126,6 +127,25 @@ class _ConnectScreenState extends State<ConnectScreen> {
   }
 
   /// بيقرا عنوان الواي فاي تاني، عشان المستخدم يشوفه بعينه قبل ما يدوس دخول.
+  /// بيفتح شاشة القراءة والتشخيص من غير أي دخول.
+  void _openDiagnostics() {
+    String address = '';
+    try {
+      address = ZteClient.normalizeRouterIpv4(_address.text);
+    } on FormatException {
+      address = '';
+    }
+    if (address.isEmpty && GatewayFinder.lastTried.isNotEmpty) {
+      address = GatewayFinder.lastTried.first;
+    }
+    if (address.isEmpty) address = '192.168.1.1';
+    final String scheme = GatewayFinder.lastScheme[address] ?? 'http';
+    final ZteClient client = ZteClient(address, scheme: scheme);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => RawScreen(client: client)),
+    );
+  }
+
   Future<void> _readDeviceAddress() async {
     setState(() => _discovering = true);
     final String? device = await DeviceGateway.read();
@@ -157,7 +177,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     if (!kLoginEnabled) {
       setState(() {
         _error = 'النسخة دي بتقرا بس: مفيش محاولة دخول، عشان الراوتر بيعمل قفل بعد محاولتين. '
-            'افتح «المزيد» ← «فحص الراوتر» واضغط «اقرأ كود صفحة الدخول» وابعت الصورة.';
+            'دوس زرار «فحص الراوتر» اللي فوق، وبعدين «اقرأ كود صفحة الدخول»، وابعت الصورة.';
         _detail = null;
         _offerOtherAddress = false;
       });
@@ -370,8 +390,26 @@ class _ConnectScreenState extends State<ConnectScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  Icon(Icons.router, size: 64, color: theme.colorScheme.primary),
-                  const SizedBox(height: 12),
+                  Icon(Icons.router, size: 48, color: theme.colorScheme.primary),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _openDiagnostics,
+                      icon: const Icon(Icons.bug_report_outlined, size: 28),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Text('فحص الراوتر', style: TextStyle(fontSize: 20)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'قراءة فقط — من غير أي دخول. جواه زرار «اقرأ كود صفحة الدخول».',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
                   Text('تحكم الراوتر', textAlign: TextAlign.center, style: theme.textTheme.headlineSmall),
                   const SizedBox(height: 6),
                   Text(
@@ -429,13 +467,16 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: OutlinedButton.icon(
-                      onPressed: _discovering || _busy ? null : _readDeviceAddress,
-                      icon: const Icon(Icons.settings_ethernet),
-                      label: const Text('اقرأ العنوان تاني'),
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: <Widget>[
+                      OutlinedButton.icon(
+                        onPressed: _discovering || _busy ? null : _readDeviceAddress,
+                        icon: const Icon(Icons.settings_ethernet),
+                        label: const Text('اقرأ العنوان تاني'),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 12),
                   TextField(

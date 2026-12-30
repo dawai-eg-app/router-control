@@ -208,6 +208,9 @@ class ZteClient {
   void _storeCookies(http.Response r) {
     final String? raw = r.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
+    if (!cookieLog.contains(raw) && cookieLog.length < 6) {
+      cookieLog.add(_snippet(raw));
+    }
     _parseCookies(raw);
   }
 
@@ -361,13 +364,23 @@ class ZteClient {
         ..followRedirects = false;
       return (await _send(formRequest, const Duration(seconds: 15))).body;
     }
+    const Set<String> formEntryFields = <String>{
+      'action',
+      'Frm_Username',
+      'Frm_Password',
+      'Frm_Logintoken',
+      '_sessionTOKEN',
+    };
     final bool isLoginOnly = uri.path == '/' &&
         uri.queryParameters['_type'] == 'loginData' &&
         uri.queryParameters['_tag'] == 'login_entry' &&
         body['action'] == 'login' &&
-        body['Username']?.isNotEmpty == true &&
-        body['Password']?.isNotEmpty == true &&
-        body.keys.every(loginFields.contains);
+        ((body['Username']?.isNotEmpty == true &&
+                body['Password']?.isNotEmpty == true &&
+                body.keys.every(loginFields.contains)) ||
+            (body['Frm_Username']?.isNotEmpty == true &&
+                body['Frm_Password']?.isNotEmpty == true &&
+                body.keys.every(formEntryFields.contains)));
     if (!isLoginOnly) {
       SecurityDiagnostics.recordBlockedWrite();
       throw ZteException(
@@ -461,6 +474,7 @@ class ZteClient {
 
     loginTrace = <String>[];
     loginTrace.add('GET / → ' + (lastExchange ?? 'من غير كود رد'));
+    loginTrace.add('الأصل: ' + origin);
     loginTrace.add('توكن السيشن من الصفحة: ' + tokenHint);
     if (page.toLowerCase().contains('captcha') || page.toLowerCase().contains('verifycode')) {
       loginTrace.add('الصفحة فيها كابتشا/كود تحقق.');
@@ -506,14 +520,28 @@ class ZteClient {
     final String hash = base64Encode(
       utf8.encode(sha256.convert(utf8.encode('$password$token')).toString()),
     );
-    final String resp = await _post('/?_type=loginData&_tag=login_entry', <String, String>{
+    final Map<String, String> fields = <String, String>{
       'action': 'login',
-      'Username': username,
-      'Password': hash,
+      'Frm_Username': username,
+      'Frm_Password': hash,
+      'Frm_Logintoken': token,
       if (_sessionToken != null) '_sessionTOKEN': _sessionToken!,
-    });
+    };
+    loginSentBody = fields.entries
+        .map((MapEntry<String, String> e) =>
+            e.key + '=' + (e.key == 'Frm_Password' ? '***' : e.value))
+        .join('&');
+    final String resp = await _post('/?_type=loginData&_tag=login_entry', fields);
 
     loginTrace.add('POST login_entry → ' + (lastExchange ?? 'من غير كود رد'));
+    loginTrace.add('جسم الطلب: ' + loginSentBody);
+    loginTrace.add('Set-Cookie: ' +
+        (cookieLog.isEmpty ? 'مفيش' : cookieLog.join(' | ')));
+    if (resp.contains('loginErrMsg')) {
+      final RegExpMatch? m =
+          RegExp(r'"loginErrMsg"\s*:\s*"([^"]*)"').firstMatch(resp);
+      if (m != null) loginTrace.add('رسالة الراوتر: ' + m.group(1)!);
+    }
     loginTrace.add('رد الدخول: ' + _snippet(resp));
     final bool modernOk = _loginSucceeded(resp) || await _verifyLoggedIn();
     if (!modernOk) {
@@ -836,6 +864,12 @@ class ZteClient {
 
   /// اسم المتغير اللي اتاخد منه توكن الجلسة.
   String tokenSource = 'مفيش';
+
+  /// جسم طلب الدخول اللي اتبعت (الباسورد متخفي).
+  String loginSentBody = '';
+
+  /// هيدرات Set-Cookie اللي رجعت من الراوتر (مقتطعة).
+  List<String> cookieLog = <String>[];
 
   /// صفحات حالة الشبكة/LTE اللي بنجربها، بالترتيب.
   static const List<String> statusPages = <String>[

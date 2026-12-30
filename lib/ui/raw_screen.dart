@@ -165,6 +165,33 @@ class _RawScreenState extends State<RawScreen> {
                       style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
                     ),
                   ],
+                  if (widget.client.loginTrace.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    const Text('تبادل الدخول:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    SelectableText(
+                      widget.client.loginTrace.join('\n'),
+                      style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                    if (widget.client.loginSentBody.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      const Text('جسم طلب الدخول (الباسورد متخفي):',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      SelectableText(
+                        widget.client.loginSentBody,
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                      ),
+                    ],
+                    if (widget.client.cookieLog.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      const Text('Set-Cookie من الراوتر:',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                      SelectableText(
+                        widget.client.cookieLog.join('\n'),
+                        style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                      ),
+                    ],
+                  ],
                   const SizedBox(height: 8),
                   Text('توكن الجلسة: ' + widget.client.tokenShort,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),

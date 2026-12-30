@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.44 release after all checks pass
+        description: Publish v0.1.45 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.44
-      APP_BUILD_NUMBER: 44
+      APP_VERSION: 0.1.45
+      APP_BUILD_NUMBER: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -200,6 +200,24 @@ jobs:
       - name: Dependencies
         run: flutter pub get
 
+      - name: Patch inappwebview gradle for the current AGP
+        run: |
+          python3 - <<'PY'
+          import glob, io, os
+          files = glob.glob(os.path.expanduser('~/.pub-cache/hosted/pub.dev/flutter_inappwebview_android-*/android/build.gradle'))
+          if not files:
+              print('no plugin build.gradle found')
+          for f in files:
+              s = io.open(f, encoding='utf-8').read()
+              n = s.replace("getDefaultProguardFile('proguard-android.txt')",
+                            "getDefaultProguardFile('proguard-android-optimize.txt')")
+              if n != s:
+                  io.open(f, 'w', encoding='utf-8').write(n)
+                  print('patched', f)
+              else:
+                  print('nothing to patch in', f)
+          PY
+
       - name: Verify package version
         run: |
           grep -Fx "version: ${APP_VERSION}+${APP_BUILD_NUMBER}" pubspec.yaml
@@ -302,8 +320,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.44
-          name: v0.1.44
+          tag_name: v0.1.45
+          name: v0.1.45
           body: |
             زرار «فحص الراوتر (قراءة)» بقى ظاهر في أول شاشة تحت خانة العنوان، بيفتح شاشة القراءة والتشخيص على طول من غير أي دخول.
             قراءة فقط: النسخة دي مش بتحاول تسجل دخول خالص (الراوتر بيعمل قفل بعد محاولتين)، وفيها زرار «اقرأ كود صفحة الدخول» بيعرض كود التشفير والحقول المخفية وملفات JS من غير أي محاولة.

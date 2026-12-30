@@ -209,6 +209,37 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
     setState(() {
       _fields = <String>[...forms, ...rows].join('\n');
     });
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext ctx) => AlertDialog(
+        title: const Text('خانات الصفحة'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              <String>[
+                'العنوان: ' + _url,
+                _detail,
+                _prefillInfo,
+                '',
+                _fields.isEmpty ? 'مفيش خانات ظاهرة.' : _fields,
+                if (_tokenSnippet.isNotEmpty) '',
+                if (_tokenSnippet.isNotEmpty) 'HTML حوالي _sessionTOKEN:',
+                if (_tokenSnippet.isNotEmpty) _tokenSnippet,
+              ].join('\n'),
+              style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+            ),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('اقفل'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// بعد نجاح الدخول في الصفحة، بناخد الكوكيز والتوكن ونكمل بيهم في التطبيق.
@@ -262,7 +293,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
       body: Column(
         children: <Widget>[
           Expanded(
-            flex: 3,
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_startUrl)),
               initialSettings: InAppWebViewSettings(
@@ -282,7 +312,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
               },
               onReceivedError: (InAppWebViewController controller,
                   WebResourceRequest request, WebResourceError error) async {
-                if (request.isForMainFrame != true) return;
+                if (request.isForMainFrame == false) return;
                 if (!mounted) return;
                 setState(() => _status = 'الصفحة مكتبتش: ' + error.description);
               },
@@ -291,27 +321,28 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
               },
             ),
           ),
-          Expanded(
-            flex: 2,
-            child: Container(
-              width: double.infinity,
-              color: theme.colorScheme.surfaceContainerHighest,
-              padding: const EdgeInsets.all(10),
-              child: ListView(
+          Material(
+            color: theme.colorScheme.surfaceContainerHighest,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  const Text('النتيجة',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  const SizedBox(height: 4),
-                  SelectableText(_status, style: const TextStyle(fontSize: 13)),
+                  Text(
+                    _status,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
                   if (_url.isNotEmpty)
-                    SelectableText('العنوان: ' + _url,
-                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
-                  if (_detail.isNotEmpty)
-                    SelectableText(_detail, style: const TextStyle(fontSize: 11)),
-                  if (_prefillInfo.isNotEmpty)
-                    SelectableText(_prefillInfo,
-                        style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
-                  const SizedBox(height: 8),
+                    Text(
+                      _url,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
+                    ),
+                  const SizedBox(height: 6),
                   FilledButton.icon(
                     onPressed: _busy ? null : _prefill,
                     icon: const Icon(Icons.keyboard),
@@ -320,62 +351,50 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                       child: Text('١. املأ الاسم والباسورد', style: TextStyle(fontSize: 16)),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    '٢. بعد كده دوس زرار الدخول اللي في صفحة الراوتر اللي فوق بنفسك — زي المتصفح. لو فيه كود تحقق اكتبه في الصفحة.',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _dumpFields,
-                          child: const Text('خانات الصفحة'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _readState,
-                          child: const Text('اقرأ حالة الصفحة'),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: _dumpFields,
+                    icon: const Icon(Icons.list_alt),
+                    label: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Text('٢. خانات الصفحة (صوّرها)', style: TextStyle(fontSize: 15)),
+                    ),
                   ),
                   const SizedBox(height: 6),
-                  OutlinedButton(
-                    onPressed: () => _open(https: !_https),
-                    child: Text(_https ? 'افتح بـ http' : 'افتح بـ https'),
-                  ),
-                  if (_loggedIn) ...<Widget>[
-                    const SizedBox(height: 6),
-                    FilledButton.tonal(
-                      onPressed: _openHome,
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 6),
-                        child: Text('افتح الشاشة الرئيسية بجلسة الصفحة'),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '٣. دوس زرار الدخول اللي في صفحة الراوتر فوق بنفسك',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: theme.colorScheme.onPrimaryContainer,
                       ),
                     ),
-                  ],
-                  if (_fields.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    const Text('خانات وأزرار الصفحة:',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    SelectableText(_fields,
-                        style: const TextStyle(fontSize: 9, fontFamily: 'monospace')),
-                  ],
-                  if (_tokenSnippet.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    const Text('HTML حوالي _sessionTOKEN:',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                    SelectableText(_tokenSnippet,
-                        style: const TextStyle(fontSize: 9, fontFamily: 'monospace')),
-                  ],
+                  ),
                   const SizedBox(height: 4),
-                  const Text(
-                    'الراوتر بيقفل الحساب دقيقة بعد محاولتين، فخد وقتك قبل ما تدوس دخول.',
-                    style: TextStyle(fontSize: 10),
+                  Row(
+                    children: <Widget>[
+                      TextButton(
+                        onPressed: _readState,
+                        child: const Text('اقرأ الحالة'),
+                      ),
+                      TextButton(
+                        onPressed: () => _open(https: !_https),
+                        child: Text(_https ? 'افتح بـ http' : 'افتح بـ https'),
+                      ),
+                      const Spacer(),
+                      if (_loggedIn)
+                        FilledButton.tonal(
+                          onPressed: _openHome,
+                          child: const Text('افتح الشاشة الرئيسية'),
+                        ),
+                    ],
                   ),
                 ],
               ),

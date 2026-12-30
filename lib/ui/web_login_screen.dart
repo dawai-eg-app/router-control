@@ -107,12 +107,17 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
         if (info['captcha'] == true) 'الصفحة فيها خانة كود تحقق (كابتشا).',
       ].join('\n');
       if (hasPassword) {
-        _status = _prefilled
-            ? 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.'
-            : 'صفحة الدخول ظاهرة. دوس «١. املأ الاسم والباسورد» وبعدين دوس زرار الدخول اللي فوق.';
+        if (_prefilled) {
+          _status = widget.password.isEmpty
+              ? 'اسم المستخدم اتملا. اكتب الباسورد في الصفحة فوق، وبعدين دوس زرار الدخول.'
+              : 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.';
+        } else {
+          _status = 'صفحة الدخول ظاهرة. دوس «١. املأ الاسم والباسورد» وبعدين دوس زرار الدخول اللي فوق.';
+        }
       } else {
         _loggedIn = true;
-        _status = 'الصفحة اللي ظاهرة مش صفحة دخول — يبقى الدخول نجح.';
+        _status = 'إنت داخل خلاص: الصفحة اللي ظاهرة مش صفحة دخول. '
+            'دوس الزرار الكبير تحت «افتح الشاشة الرئيسية».';
       }
       if (err.isNotEmpty) _status += '\nالراوتر بيقول: ' + err;
     });
@@ -145,7 +150,7 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
         || document.getElementById('FakePassword')
         || document.getElementById('Frm_Password');
   var okU = set(u, $userJs);
-  var okP = set(p, $passJs);
+  var okP = $passJs === '' ? (p ? true : false) : set(p, $passJs);
   return JSON.stringify({
     user: u ? ((u.id || '') + '/' + (u.name || '') + '/' + (u.type || '')) : 'مفيش',
     pass: p ? ((p.id || '') + '/' + (p.name || '') + '/' + (p.type || '')) : 'مفيش',
@@ -163,9 +168,14 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
           (r['user'] ?? '؟').toString() +
           ' · خانة الباسورد: ' +
           (r['pass'] ?? '؟').toString();
-      _status = _prefilled
-          ? 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.'
-          : 'مقدرناش نملا الخانات. شوف «خانات الصفحة» تحت.';
+      if (!_prefilled) {
+        _status = 'مقدرناش نملا الخانات. شوف «خانات الصفحة» تحت.';
+      } else if (widget.password.isEmpty) {
+        _status = 'اسم المستخدم اتملا. اكتب الباسورد في خانته في الصفحة فوق بإيدك، '
+            'وبعدين دوس زرار الدخول اللي في الصفحة.';
+      } else {
+        _status = 'الاسم والباسورد اتملوا. دوس زرار الدخول اللي في الصفحة فوق بنفسك.';
+      }
     });
   }
 
@@ -342,43 +352,61 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 10, fontFamily: 'monospace'),
                     ),
-                  const SizedBox(height: 6),
-                  FilledButton.icon(
-                    onPressed: _busy ? null : _prefill,
-                    icon: const Icon(Icons.keyboard),
-                    label: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 10),
-                      child: Text('١. املأ الاسم والباسورد', style: TextStyle(fontSize: 16)),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  OutlinedButton.icon(
-                    onPressed: _dumpFields,
-                    icon: const Icon(Icons.list_alt),
-                    label: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                      child: Text('٢. خانات الصفحة (صوّرها)', style: TextStyle(fontSize: 15)),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '٣. دوس زرار الدخول اللي في صفحة الراوتر فوق بنفسك',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.onPrimaryContainer,
+                  if (!_loggedIn) ...<Widget>[
+                    const SizedBox(height: 6),
+                    FilledButton.icon(
+                      onPressed: _busy ? null : _prefill,
+                      icon: const Icon(Icons.keyboard),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Text('١. املأ الاسم والباسورد', style: TextStyle(fontSize: 16)),
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      onPressed: _dumpFields,
+                      icon: const Icon(Icons.list_alt),
+                      label: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text('٢. خانات الصفحة (صوّرها)', style: TextStyle(fontSize: 15)),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '٣. دوس زرار الدخول اللي في صفحة الراوتر فوق بنفسك',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: theme.colorScheme.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 4),
-                  Row(
+                  if (_loggedIn) ...<Widget>[
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _openHome,
+                        icon: const Icon(Icons.dashboard),
+                        label: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('افتح الشاشة الرئيسية', style: TextStyle(fontSize: 17)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
                     children: <Widget>[
                       TextButton(
                         onPressed: _readState,
@@ -388,12 +416,6 @@ class _WebLoginScreenState extends State<WebLoginScreen> {
                         onPressed: () => _open(https: !_https),
                         child: Text(_https ? 'افتح بـ http' : 'افتح بـ https'),
                       ),
-                      const Spacer(),
-                      if (_loggedIn)
-                        FilledButton.tonal(
-                          onPressed: _openHome,
-                          child: const Text('افتح الشاشة الرئيسية'),
-                        ),
                     ],
                   ),
                 ],

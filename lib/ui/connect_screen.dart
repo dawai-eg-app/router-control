@@ -179,11 +179,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
       setState(() => _error = 'اكتب عنوان IPv4 خاص بالشبكة المحلية فقط، مثل 192.168.1.1.');
       return;
     }
-    if (_user.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'اكتب اسم المستخدم والباسورد الأول.');
-      return;
-    }
-    final String user = _user.text.trim();
+    // الباسورد مش شرط هنا: الصفحة نفسها هي اللي بتدخل، ولو هو مسجّل خلاص
+    // مش محتاج يكتب حاجة.
+    final String user = _user.text.trim().isEmpty ? 'admin' : _user.text.trim();
     final String pass = _password.text;
     Navigator.of(context).push(
       MaterialPageRoute<void>(

@@ -251,6 +251,24 @@ class _RawScreenState extends State<RawScreen> {
                     Text(_loginStatus,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   ],
+                  if (widget.client.lastHash.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    const Text('التوكن اللي الراوتر رجّعه:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    SelectableText(
+                      widget.client.lastTokenText,
+                      style: const TextStyle(
+                          fontSize: 22, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text('البصمة اللي اتبعتت للراوتر:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                    SelectableText(
+                      widget.client.lastHash,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    ),
+                  ],
                   if (widget.client.isLoggedIn) ...<Widget>[
                     const SizedBox(height: 8),
                     OutlinedButton(

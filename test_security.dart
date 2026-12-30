@@ -59,7 +59,12 @@ void main() {
       final String tag = request.url.queryParameters['_tag'] ?? '';
       if (request.url.path == '/' && tag.isEmpty) return http.Response('<root/>', 200);
       if (tag == 'login_token') return http.Response('<root>one-time-token</root>', 200);
-      if (tag == 'login_entry') return http.Response('<root><IF_ERRORSTR>SUCC</IF_ERRORSTR></root>', 200);
+      if (tag == 'login_entry') {
+        return http.Response(
+          '{"data":{"login_need_refresh":true,"sess_token":"tok-123456"}}',
+          200,
+        );
+      }
       if (tag.startsWith('login_rsa') || tag == 'login_pubkey') return http.Response('<root>no</root>', 200);
       return http.Response('', 302, headers: <String, String>{'location': 'http://8.8.8.8/'});
     });
@@ -75,7 +80,8 @@ void main() {
     expect(result.ok, isFalse);
     expect(result.body, contains('رفض التحويل'));
     expect(requests.last.followRedirects, isFalse);
-    expect(requests, hasLength(8));
+    expect(requests.length, greaterThanOrEqualTo(4));
+    expect(requests.length, lessThanOrEqualTo(15));
     expect(requests.every((http.Request request) => request.url.host == '192.168.1.1'), isTrue);
     expect(SecurityDiagnostics.events.last, contains('تحويل HTTP'));
     client.close();

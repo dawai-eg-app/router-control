@@ -507,6 +507,8 @@ class ZteClient {
     }
 
     final String hash = sha256.convert(utf8.encode(password + token)).toString();
+    lastTokenText = token;
+    lastHash = hash;
     loginTrace.add('sha256(الباسورد + التوكن) = ' + hash);
 
     final Map<String, String> fields = <String, String>{
@@ -584,27 +586,6 @@ class ZteClient {
       }
     } catch (_) {}
   }
-
-  /// الراوتر بيعرض مفتاح عام لو الدخول بتاعه RSA.
-  Future<bool> _routerAdvertisesRsa() async {
-    for (final String tag in <String>['login_rsa_pub', 'login_rsa', 'login_pubkey']) {
-      try {
-        final String body = await _get('/?_type=loginData&_tag=$tag&_=${DateTime.now().millisecondsSinceEpoch}');
-        final String t = _xmlText(body);
-        if (t.length >= 64 && RegExp(r'^[0-9A-Fa-f]+$').hasMatch(t)) return true;
-        if (t.contains('BEGIN PUBLIC KEY') || t.contains('MII')) return true;
-      } catch (e) {
-        if (e is ZteException && e.securityBlocked) rethrow;
-      }
-    }
-    return false;
-  }
-
-  /// هل الصفحة دي صفحة دخول؟
-  static bool looksLikeLogin(String html) =>
-      html.contains('type="password"') ||
-      html.contains('Frm_Password') ||
-      html.contains('_sessionTOKEN');
 
   Map<String, dynamic>? _jsonMap(String body) {
     final String t = body.trim();
@@ -770,6 +751,12 @@ class ZteClient {
   /// جسم طلب الدخول اللي اتبعت (الباسورد متخفي).
   String loginSentBody = '';
 
+  /// نص التوكن اللي الراوتر رجّعه في آخر محاولة دخول (للعرض الكبير).
+  String lastTokenText = '';
+
+  /// البصمة اللي اتبعتت في آخر محاولة دخول: sha256 hex (باسورد + توكن).
+  String lastHash = '';
+
   /// هيدرات Set-Cookie اللي رجعت من الراوتر (مقتطعة).
   List<String> cookieLog = <String>[];
 
@@ -839,22 +826,45 @@ class ZteClient {
       if (!loginScriptFiles.contains(src)) loginScriptFiles.add(src);
       if (loginScriptFiles.length >= 4) break;
     }
-    // ملفات الجافاسكريبت الخارجية: بنجيب أول اتنين فيهم كلمة تشفير.
+    // ملفات الجافاسكريبت الخارجية: بندوّر جوه كل ملف على تعريف دالة sha256
+    // نفسها، عشان نعرف شكل خرجها (hex ولا base64) قبل أي محاولة دخول.
+    const List<String> hashNeedles = <String>[
+      'function sha256',
+      'sha256=function',
+      'sha256 = function',
+      'sha256:function',
+      'var sha256',
+      'sha256 =',
+      'toString(16)',
+      'charAt',
+    ];
     int fetched = 0;
     for (final String src in loginScriptFiles) {
-      if (fetched >= 2) break;
+      if (fetched >= 5 || buf.length > 14000) break;
       try {
         final String path = src.startsWith('/') ? src : '/' + src;
         final String js = await _get(path);
-        if (!(js.contains('Frm_Password') ||
-            js.contains('base64') ||
-            js.contains('sha256') ||
-            js.contains('encrypt'))) {
+        fetched++;
+        if (!js.contains('sha256')) {
+          buf.writeln('--- ملف ' + src + ' (' + js.length.toString() + ' حرف) --- مفيش sha256');
           continue;
         }
-        fetched++;
-        buf.writeln('--- ملف ' + src + ' ---');
-        buf.writeln(js.length <= 2500 ? js : js.substring(0, 2500));
+        buf.writeln('--- ملف ' + src + ' (' + js.length.toString() + ' حرف) --- فيه sha256');
+        int shown = 0;
+        for (final String needle in hashNeedles) {
+          final int i = js.indexOf(needle);
+          if (i < 0) continue;
+          final int from = i > 150 ? i - 150 : 0;
+          final int to = i + 900 < js.length ? i + 900 : js.length;
+          buf.writeln('>>> ' + needle);
+          buf.writeln(js.substring(from, to));
+          shown++;
+          if (shown >= 3 || buf.length > 14000) break;
+        }
+        if (shown == 0) {
+          final int i = js.indexOf('sha256');
+          buf.writeln(js.substring(i > 150 ? i - 150 : 0, i + 900 < js.length ? i + 900 : js.length));
+        }
       } catch (e) {
         buf.writeln('--- ملف ' + src + ' فشل: ' + _snippet(e.toString()));
       }

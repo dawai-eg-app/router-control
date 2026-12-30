@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish v0.1.39 release after all checks pass
+        description: Publish v0.1.40 release after all checks pass
         required: true
         default: false
         type: boolean
@@ -22,8 +22,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      APP_VERSION: 0.1.39
-      APP_BUILD_NUMBER: 39
+      APP_VERSION: 0.1.40
+      APP_BUILD_NUMBER: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -302,8 +302,8 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.39
-          name: v0.1.39
+          tag_name: v0.1.40
+          name: v0.1.40
           body: |
             زرار «فحص الراوتر (قراءة)» بقى ظاهر في أول شاشة تحت خانة العنوان، بيفتح شاشة القراءة والتشخيص على طول من غير أي دخول.
             قراءة فقط: النسخة دي مش بتحاول تسجل دخول خالص (الراوتر بيعمل قفل بعد محاولتين)، وفيها زرار «اقرأ كود صفحة الدخول» بيعرض كود التشفير والحقول المخفية وملفات JS من غير أي محاولة.
